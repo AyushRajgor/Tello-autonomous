@@ -10,32 +10,21 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # ── API Keys ──
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+if GEMINI_API_KEY == "your_gemini_api_key_here":
+    GEMINI_API_KEY = ""
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 
 # ── Model Strings ──
-# Each is the newest model of its line, verified 2026-11-17 against the
-# Gemini API models list for this key and ai.google.dev/gemini-api/docs/models.
-# (gemini-omni-* are video-generation models — not applicable here.
-# gemini-4-argon and gemini-4-carbon have no Live API and cost ~2.7x 3.8 Flash,
-# ~5.3x from 2026-12-01 — not worth it for drone turns.)
+# Live 1 defaults to minimal thinking, required for BLOCKING tools.
 MODELS = {
-    # Real-time voice + vision via Live API WebSocket. GA since 2026-09-15;
-    # replaces gemini-3.1-flash-live-preview (shutdown 2026-11-17).
-    # Do NOT use -extended-thinking: it rejects BLOCKING tools, and drone
-    # actions must complete before the model continues.
-    "live": "gemini-3.8-live",
-    # Main reasoning model for the non-Live text agent in core/agent.py.
-    # GA since 2026-09-02 (gemini-3.5-flash was deprecated 2026-10-08).
-    # Thinking levels: low/medium/high — "minimal" is rejected.
-    # gemini-4-hydrogen (GA 2026-11-12, $1.50/$7.50) costs the same once 3.8
-    # Flash's price doubles on 2027-01-01 — evaluate it before then.
-    "vision_reasoning": "gemini-3.8-flash",
+    "live": "gemini-live-1",
+    "decision": "gemini-decision-2",
+    # Both supported planners accept "low" thinking and inline tool images.
+    "vision_reasoning": os.getenv("GEMINI_REASONING_MODEL") or "gemini-3.8-flash",
     # Fast yes/no checks, "is path clear?". GA since 2026-07-21; newest and
     # fastest Flash-Lite (supports thinking "minimal"). Replaces
     # gemini-3.1-flash-lite (cheaper, GA until 2027-05-07).
-    # gemini-decision-1 (Decisions API, 2026-11-11) returns calibrated yes/no
-    # probabilities and is a candidate here; it needs google-genai>=3.2 or REST.
     "vision_quick": "gemini-3.5-flash-lite",
     # Spatial precision: 2D object pointing ([y, x] normalized 0-1000).
     # gemini-robotics-er-1.6-preview was shut down 2026-08-31.
@@ -47,6 +36,9 @@ MODELS = {
     # gpt-realtime and gpt-realtime-mini shut down 2027-01-20.
     "voice_fallback": "gpt-realtime-2.1",
 }
+
+if MODELS["vision_reasoning"] not in {"gemini-helium", "gemini-3.8-flash"}:
+    raise ValueError("GEMINI_REASONING_MODEL must be gemini-helium or gemini-3.8-flash")
 
 # ── HTTP retries for generate_content (agent + vision) ──
 # Gemini returns 503 "high demand" / 429 spikes that clear within seconds;
@@ -63,7 +55,7 @@ GEMINI_HTTP_RETRY = {
 # Sampling params (temperature/top_p/top_k) are deprecated for Gemini 3.8 and
 # ignored by the backend — don't send them.
 THINKING = {
-    "reasoning": "medium",   # gemini-3.8-flash: scene analysis, planning (low|medium|high)
+    "reasoning": "low",      # gemini-3.8-flash: scene analysis, planning (low|medium|high)
     "quick": "minimal",      # gemini-3.5-flash-lite: path-clear checks, simple yes/no
     "spatial": "low",        # robotics-er: coordinate extraction
 }
@@ -147,7 +139,7 @@ LIVE = {
     "vad_start_sensitivity": "START_SENSITIVITY_LOW",
     "vad_silence_duration_ms": 500,
     "vad_prefix_padding_ms": 200,
-    "ptt_tail_ms": 300,              # Audio kept flowing after PTT release before activity_end
+    "ptt_tail_ms": 0,                # Browser drains PCM before sending audio_end.
     # Without compression, audio+video sessions die after 2 minutes.
     "compression_trigger_tokens": 25600,
     "compression_target_tokens": 12800,

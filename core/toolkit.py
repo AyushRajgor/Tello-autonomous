@@ -29,6 +29,10 @@ from core.safety import SafetySystem
 
 logger = logging.getLogger(__name__)
 
+# A healthy decoder publishes a new array many times per second. Measure
+# time since first observation, not time since the most recent caller.
+_MAX_UNCHANGED_FRAME_S = 1.0
+
 # Tools an LLM may call. Derived from the schemas so the two can't drift.
 LLM_TOOLS = frozenset(schema["name"] for schema in TOOL_SCHEMAS)
 # LLM tools that move the drone — refused while an operator hold is active.
@@ -58,24 +62,22 @@ def parse_operator_text(text: str) -> Optional[str]:
     return OPERATOR_TEXT_COMMANDS.get(text.strip().lower())
 
 
-def _encode_frame_as_jpeg_b64(frame, input_rgb: bool = False) -> str:
-    """Resize and JPEG-encode a camera frame as base64."""
-    resized = cv2.resize(
-        frame,
-        (VISION["frame_width"], VISION["frame_height"]),
-        interpolation=cv2.INTER_AREA,
-    )
+def _encode_jpeg(frame, size: tuple[int, int], quality: int, input_rgb: bool) -> bytes:
+    if frame.shape[:2] != size[::-1]:
+        frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
     if input_rgb:
-        resized = cv2.cvtColor(resized, cv2.COLOR_RGB2BGR)
-
-    ok, encoded = cv2.imencode(
-        ".jpg",
-        resized,
-        [int(cv2.IMWRITE_JPEG_QUALITY), int(VISION["jpeg_quality"])],
-    )
+        frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+    ok, encoded = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
     if not ok:
         raise ValueError("Failed to encode frame as JPEG")
-    return base64.b64encode(encoded).decode("utf-8")
+    return encoded.tobytes()
+
+
+def _encode_frame_as_jpeg_b64(frame, input_rgb: bool = False) -> str:
+    """Resize and JPEG-encode a camera frame as base64."""
+    size = (VISION["frame_width"], VISION["frame_height"])
+    jpeg = _encode_jpeg(frame, size, int(VISION["jpeg_quality"]), input_rgb)
+    return base64.b64encode(jpeg).decode("ascii")
 
 
 class TelloToolkit:
@@ -93,7 +95,11 @@ class TelloToolkit:
         self.use_webcam = use_webcam
         self.state = DroneState()
         self.safety = SafetySystem(self.state)
+        self._frame_lock = threading.Lock()
         self._frame_reader = None
+        self._last_frame = None
+        self._last_frame_b64 = None
+        self._frame_seen_at = 0.0
         self._webcam: Optional[cv2.VideoCapture] = None
         self._webcam_lock = threading.Lock()
 
@@ -700,21 +706,48 @@ class TelloToolkit:
             return {"success": True, "image_base64": b64, "note": "Simulated frame"}
 
         try:
-            if self._frame_reader is None:
-                self._frame_reader = self.tello.get_frame_read()
-
-            frame = self._frame_reader.frame
-            # djitellopy starts with an all-black placeholder until the first
-            # decoded video frame arrives.
-            if frame is None or not frame.any():
-                return {"success": False, "error": "Camera stream not ready yet — try again in a moment"}
-
-            # djitellopy (PyAV backend) returns RGB; OpenCV JPEG encoding expects BGR.
-            b64 = _encode_frame_as_jpeg_b64(frame, input_rgb=True)
-            return {"success": True, "image_base64": b64}
-
+            # Reader startup can take seconds. Never hold the flight command
+            # lock while waiting on the decoder or encoding a frame.
+            with self._frame_lock:
+                frame = self._read_drone_rgb()
+                if self._last_frame_b64 is None:
+                    self._last_frame_b64 = _encode_frame_as_jpeg_b64(frame, input_rgb=True)
+                return {"success": True, "image_base64": self._last_frame_b64}
         except Exception as e:
             return {"success": False, "error": str(e)}
+
+    def capture_drone_jpeg(self, max_side: int, quality: int) -> bytes:
+        """Single-pass JPEG for Live. The decoder never mutates a published frame."""
+        with self._frame_lock:
+            frame = self._read_drone_rgb()
+        height, width = frame.shape[:2]
+        scale = min(1.0, max_side / max(width, height))
+        size = (max(1, round(width * scale)), max(1, round(height * scale)))
+        return _encode_jpeg(frame, size, quality, input_rgb=True)
+
+    def _read_drone_rgb(self) -> np.ndarray:
+        """Read the latest validated frame while holding _frame_lock."""
+        if self._frame_reader is None:
+            if not self.state.is_streaming:
+                raise RuntimeError("Camera stream is off")
+            self._frame_reader = self.tello.get_frame_read()
+
+        # DJITelloPy 2.5.0 replaces the RGB array on each decode. Keep one
+        # strong reference to share JPEGs across dashboard reads without
+        # confusing equal pixels (or a recycled object ID) for a stall.
+        frame = self._frame_reader.frame
+        now = time.monotonic()
+        if frame is not None and frame is self._last_frame:
+            if now - self._frame_seen_at >= _MAX_UNCHANGED_FRAME_S:
+                raise RuntimeError("Camera stalled — waiting for a new frame")
+        else:
+            # The initial PyAV placeholder is an all-black array.
+            if frame is None or not frame.any():
+                raise RuntimeError("Camera stream not ready yet — try again in a moment")
+            self._last_frame_b64 = None
+            self._last_frame = frame
+            self._frame_seen_at = now
+        return frame
 
     def release_camera(self):
         """Release the webcam (simulation) if one was opened."""
@@ -725,26 +758,30 @@ class TelloToolkit:
 
     def stream_on(self) -> dict:
         """Start video stream."""
-        if not self.simulate:
-            try:
-                self._drone_call_retry(self.tello.streamon)
-            except Exception as e:
-                return {"success": False, "error": str(e)}
+        with self._frame_lock:
+            if not self.simulate:
+                try:
+                    self._drone_call_retry(self.tello.streamon)
+                except Exception as e:
+                    return {"success": False, "error": str(e)}
 
-        self.state.is_streaming = True
+            self.state.is_streaming = True
         self.state.log_action("stream_on", {}, True)
         return {"success": True, "message": "Video stream started"}
 
     def stream_off(self) -> dict:
         """Stop video stream."""
-        if not self.simulate:
-            try:
-                self._drone_call_retry(self.tello.streamoff)
-            except Exception as e:
-                return {"success": False, "error": str(e)}
+        with self._frame_lock:
+            if not self.simulate:
+                try:
+                    self._drone_call_retry(self.tello.streamoff)
+                except Exception as e:
+                    return {"success": False, "error": str(e)}
 
-        self.state.is_streaming = False
-        self._frame_reader = None
+            self.state.is_streaming = False
+            self._frame_reader = None
+            self._last_frame = None
+            self._last_frame_b64 = None
         self.state.log_action("stream_off", {}, True)
         return {"success": True, "message": "Video stream stopped"}
 
@@ -917,11 +954,16 @@ class TelloToolkit:
     def operator_hold(self) -> bool:
         return self.state.operator_hold
 
-    def clear_operator_hold(self):
-        """Allow AI motion again. Call when the user gives a new instruction."""
-        if self.state.operator_hold:
+    def clear_operator_hold(self, epoch: Optional[int] = None) -> bool:
+        """A new instruction can release only a hold that predates it."""
+        with self._epoch_lock:
+            if epoch is not None and epoch != self._stop_epoch:
+                return False
+            was_held = self.state.operator_hold
+            self.state.operator_hold = False
+        if was_held:
             logger.info("Operator hold cleared")
-        self.state.operator_hold = False
+        return True
 
     def operator_command(self, action: str, args: Optional[dict] = None, source: str = "operator") -> dict:
         """
@@ -934,8 +976,9 @@ class TelloToolkit:
         """
         args = args or {}
         if action in STOP_ACTIONS:
-            self.state.operator_hold = True
-            self._bump_stop_epoch()
+            with self._epoch_lock:
+                self.state.operator_hold = True
+                self._stop_epoch += 1
             if action == "hover":
                 return self.hover(source=source)
             if action == "land":

@@ -14,6 +14,7 @@ export function Composer({
   onMicStop,
   micActive,
   awaitingReply,
+  manual = false,
   voiceEnabled = true,
   inputRef
 }: {
@@ -24,6 +25,7 @@ export function Composer({
   onMicStop: () => void;
   micActive: boolean;
   awaitingReply: boolean;
+  manual?: boolean;
   voiceEnabled?: boolean;
   inputRef?: React.Ref<HTMLInputElement>;
 }) {
@@ -38,9 +40,9 @@ export function Composer({
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2 border-t p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <label htmlFor={id} className="text-[13px] font-medium">
+    <form onSubmit={submit} className="relative flex flex-col p-3">
+      <div className="absolute bottom-full bg-card">
+        <label htmlFor={id} className="sr-only">
           Message TelloAI
         </label>
         <p role="status" className={cn("text-[13px]", micActive ? "text-destructive-text" : "text-muted-foreground")}>
@@ -53,7 +55,7 @@ export function Composer({
           id={id}
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          placeholder="Fly up 50 cm and look left"
+          placeholder={manual ? "Type status or stop…" : "Message TelloAI or type a flight command…"}
           autoComplete="off"
           className="h-10"
         />

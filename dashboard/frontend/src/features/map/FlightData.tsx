@@ -1,3 +1,4 @@
+import { ArrowUpFromLine, Compass, Gauge, House, LocateFixed, Route } from "lucide-react";
 import type * as React from "react";
 
 import { LIMITS } from "@/lib/limits";
@@ -26,17 +27,7 @@ export function bearingHome(x: number, y: number): number | undefined {
  * (heading 0°, +y), clockwise positive, matching core/state.py. Positions are
  * dead-reckoned by the server, so this is a sketch, not GPS.
  */
-export function FlightMap({
-  x,
-  y,
-  heading = 0,
-  trail
-}: {
-  x: number;
-  y: number;
-  heading?: number;
-  trail: TrailPoint[];
-}) {
+export function FlightMap({ x, y, heading = 0, trail }: { x: number; y: number; heading?: number; trail: TrailPoint[] }) {
   const view = mapViewRadius([...trail, { x, y }]);
   // The map renders about 180 CSS px wide: one CSS px is roughly view / 90 units.
   const px = view / 90;
@@ -63,7 +54,13 @@ export function FlightMap({
 
       {view > R ? (
         <>
-          <circle r={R} fill="none" stroke="var(--destructive-text)" strokeWidth={1.5 * px} strokeDasharray={`${4 * px} ${4 * px}`} />
+          <circle
+            r={R}
+            fill="none"
+            stroke="var(--destructive-text)"
+            strokeWidth={1.5 * px}
+            strokeDasharray={`${4 * px} ${4 * px}`}
+          />
           <text y={-R - 5 * px} textAnchor="middle" fontSize={12 * px} fill="var(--destructive-text)">
             Fence
           </text>
@@ -115,10 +112,23 @@ function Meter({ value, max, tone }: { value: number; max: number; tone: "defaul
   );
 }
 
-function Datum({ label, children, meter }: { label: string; children: React.ReactNode; meter?: React.ReactNode }) {
+function Datum({
+  label,
+  children,
+  meter,
+  icon: Icon
+}: {
+  icon: typeof Gauge;
+  label: string;
+  children: React.ReactNode;
+  meter?: React.ReactNode;
+}) {
   return (
     <div className="min-w-0">
-      <dt className="text-[13px] text-muted-foreground">{label}</dt>
+      <dt className="text-[13px] text-muted-foreground">
+        <Icon />
+        {label}
+      </dt>
       <dd className="mt-0.5">
         <span className="block text-lg leading-snug font-semibold tabular-nums">{children}</span>
         {meter}
@@ -135,15 +145,13 @@ export function FlightData({
   y,
   heading,
   height,
-  speed,
-  trail
+  speed
 }: {
   x: number;
   y: number;
   heading?: number;
   height?: number;
   speed?: number;
-  trail: TrailPoint[];
 }) {
   const distance = Math.hypot(x, y);
   const home = bearingHome(x, y);
@@ -152,36 +160,44 @@ export function FlightData({
   const deg = (n: number) => `${String(Math.round(((n % 360) + 360) % 360)).padStart(3, "0")}°`;
 
   return (
-    <section
-      aria-labelledby="flight-data-title"
-      className="surface grid gap-5 p-4 sm:grid-cols-[minmax(120px,180px)_minmax(0,1fr)] sm:items-center"
-    >
+    <section aria-labelledby="flight-data-title" className="instruments">
       <h2 id="flight-data-title" className="sr-only">
         Flight data
       </h2>
-      <FlightMap x={x} y={y} heading={heading} trail={trail} />
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 md:grid-cols-3">
+      <dl>
         <Datum
+          icon={ArrowUpFromLine}
           label="Altitude"
-          meter={<Meter value={height ?? 0} max={LIMITS.maxAltitudeCm} tone={altRatio >= 0.95 ? "danger" : altRatio >= 0.8 ? "warn" : "default"} />}
+          meter={
+            <Meter
+              value={height ?? 0}
+              max={LIMITS.maxAltitudeCm}
+              tone={altRatio >= 0.95 ? "danger" : altRatio >= 0.8 ? "warn" : "default"}
+            />
+          }
         >
           {height === undefined ? "—" : Math.round(height)}
-          <span className={unit}>of {LIMITS.maxAltitudeCm} cm</span>
+          <span className={unit}>cm</span>
         </Datum>
         <Datum
+          icon={House}
           label="From home"
           meter={<Meter value={distance} max={R} tone={fenceRatio >= 0.9 ? "danger" : fenceRatio >= 0.7 ? "warn" : "default"} />}
         >
           {Math.round(distance)}
-          <span className={unit}>of {R} cm</span>
+          <span className={unit}>cm</span>
         </Datum>
-        <Datum label="Speed">
+        <Datum icon={Gauge} label="Set speed">
           {speed === undefined ? "—" : Math.round(speed)}
           <span className={unit}>cm/s</span>
         </Datum>
-        <Datum label="Heading">{heading === undefined ? "—" : deg(heading)}</Datum>
-        <Datum label="Way home">{home === undefined ? "You're home" : deg(home)}</Datum>
-        <Datum label="Position">
+        <Datum icon={Compass} label="Heading">
+          {heading === undefined ? "—" : deg(heading)}
+        </Datum>
+        <Datum icon={Route} label="To home">
+          {home === undefined ? "At home" : deg(home)}
+        </Datum>
+        <Datum icon={LocateFixed} label="Position">
           {Math.round(x)}, {Math.round(y)}
           <span className={unit}>cm</span>
         </Datum>

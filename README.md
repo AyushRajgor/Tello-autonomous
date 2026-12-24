@@ -10,10 +10,14 @@ The original v1 project (keyboard control, face tracking, voice commands) is
 preserved on the [`legacy/v1`](https://github.com/AyushRajgor/Tello-autonomous/tree/legacy/v1)
 branch. A copy of its code also lives in `legacy/`.
 
+[Simulator and Live test checklist](docs/v2-checklist.md) · [DJITelloPy audit](docs/dji.md)
+
+![TelloAI light flight console in manual simulation](docs/images/dashboard-light.png)
+
 ## Current Status
 
-- Toolkit, safety limits, safety watchdog, operator controls, state tracking, tracing and simulation are implemented and covered by tests (233 Python tests, 62 frontend tests).
-- Dashboard mode uses the React/Vite operator console and Gemini Live (`gemini-3.8-live`) by default, with push-to-talk.
+- Toolkit, safety limits, safety watchdog, operator controls, state tracking, tracing and simulation are implemented and covered by tests (261 Python tests, 72 frontend tests).
+- Dashboard mode uses the React/Vite operator console and Gemini Live (`gemini-live-1`) by default, with push-to-talk.
 - Text mode and `--dashboard --legacy-agent` use the `gemini-3.8-flash` function-calling loop. The planner sees camera frames directly in `get_frame` results.
 - `features/search.py` is a working, safety-checked object-search routine, but it is **not exposed as a tool** yet.
 - Real-drone code paths are hardened (re-entrant command lock, stop epoch that cancels queued commands, settle window after a raw stop, height-sensor-confirmed land/takeoff, no double moves, sensor-synced heading/altitude), but **not yet validated on real hardware**. See [Known Gaps](#known-gaps).
@@ -70,6 +74,7 @@ or `python` only after activating the correct virtual environment.
 
 | Command | Description |
 |---|---|
+| `python main.py --simulate --dashboard` | Dashboard with manual controls when no Gemini key is set. |
 | `python main.py --simulate` | Text agent, no drone hardware. |
 | `python main.py --simulate --webcam` | Text agent with the laptop webcam as the camera. |
 | `python main.py --simulate --webcam --dashboard` | Recommended local demo: dashboard + simulated drone + webcam. |
@@ -108,7 +113,8 @@ Copy `.env.example` to `.env`.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `GEMINI_API_KEY` | Yes | Gemini models, Live API and vision calls. |
+| `GEMINI_API_KEY` | Except for manual dashboard simulation | Gemini models, Live API and vision calls. |
+| `GEMINI_REASONING_MODEL` | No | `gemini-3.8-flash` (default) or `gemini-helium` for the text agent and detailed vision. |
 | `OPENAI_API_KEY` | No | Reserved fallback; unused by the current runtime. |
 | `DASHBOARD_HOST` | No | Defaults to `127.0.0.1` (loopback only). Set `0.0.0.0` only together with `DASHBOARD_TOKEN`. |
 | `DASHBOARD_PORT` | No | Defaults to `8080`. |
@@ -135,18 +141,14 @@ Model IDs live in `config.py` (`MODELS`). Prices live in `core/cost.py`.
 
 | Role | ID | Notes |
 |---|---|---|
-| Live voice + video | `gemini-3.8-live` | GA. Replaces `gemini-3.1-flash-live-preview`, which shuts down 2026-11-17. Tools declared `BLOCKING`. |
-| Text agent / reasoning vision | `gemini-3.8-flash` | Thinking `medium` (3.8 Flash accepts low/medium/high; `minimal` is rejected). No temperature is sent. |
+| Live voice + video | `gemini-live-1` | Fast default mode with explicit `BLOCKING` tools. |
+| Check frame | `gemini-decision-2` | Two visual questions per JPEG. Advisory only, never used as flight clearance. |
+| Text agent / reasoning vision | `gemini-3.8-flash` | Thinking `low` (3.8 Flash accepts low/medium/high; `minimal` is rejected). No temperature is sent. |
 | Quick vision checks | `gemini-3.5-flash-lite` | Thinking `minimal`. Newest Flash-Lite (GA 2026-07-21); replaces `gemini-3.1-flash-lite`. |
 | Spatial pointing (configured, unused) | `gemini-robotics-er-2-preview` | Replaces `gemini-robotics-er-1.6-preview` (shut down 2026-08-31). No code calls it yet. |
 | OpenAI voice fallback (configured, unused) | `gpt-realtime-2.1` | Newest OpenAI Realtime model with tool calls and image input (stills, no video). No code calls it yet. |
 
-Last checked 2026-11-17: each ID is still the newest of its line, with no
-shutdown announced. Not used yet:
-
-- `gemini-4-argon` and `gemini-4-carbon`: no Live API, and about 2.7x the price of `gemini-3.8-flash`.
-- `gemini-4-hydrogen` (GA 2026-11-12, $1.50 / $7.50): the same price as 3.8 Flash from 2027-01-01, so worth testing for the text agent before then.
-- `gemini-decision-1` (Decisions API, 2026-11-11): calibrated yes/no answers, a candidate for the path check. Needs `google-genai` 3.2+ or a plain REST call.
+See the [model references and validation plan](docs/v2-checklist.md#model-references). The dashboard answers exact telemetry queries such as `status` locally. **Check frame** sends a single camera image to Decision 2 and reports visibility, possible obstructions and elapsed time without lifting a hold.
 
 The Live path is the default for `--voice` and `--dashboard`. It keeps one
 logical session open (context-window compression plus session resumption across
@@ -158,14 +160,12 @@ with backoff (`GEMINI_HTTP_RETRY` in `config.py`, `core/genai_client.py`).
 ## Dependencies
 
 - Use the project venv, not the global Python installation.
-- `google-genai>=2.23.0,<3.0.0`: 2.23 handles the Live `interaction_status` used by `gemini-3.8-live`. 3.x is out (3.3.0 as of 2026-11-17): 3.0 switched the default API version to v1, and 3.2 adds the Decisions API. Stay on 2.x until the Live path is migrated and tested.
+- `google-genai>=3.12.0,<4.0.0` with explicit `v1beta` for Live, Decisions, and generateContent. See [the SDK checks](tests/test_decision.py).
+- `djitellopy==2.5.0` for the verified decoder and command behavior. Hardware validation is pending.
 - `fastapi>=0.143,<0.144`. Starlette is not pinned; FastAPI owns that dependency.
 - `httpx2` is required for FastAPI/Starlette's `TestClient`.
 - `opencv-python>=4.10,<5`: 5.x has not been validated here.
 - The dashboard frontend is a local npm package in `dashboard/frontend` (React 19, Vite 8, Vitest).
-
-Verified local versions: Python 3.12.9, `google-genai==2.29.0`, `fastapi==0.143.0`,
-`starlette==1.3.1`, `djitellopy==2.5.0`, `pytest==9.1.1`, Node 22.
 
 ## Dashboard Frontend
 
@@ -204,6 +204,7 @@ Tello-autonomous/
 |   |-- gemini_live.py      # LiveAgent: Gemini Live session, tools, reconnects
 |   `-- audio.py            # Microphone/speaker helpers (sounddevice)
 |-- vision/
+|   |-- decision.py        # Single-frame visual advisory
 |   `-- llm_vision.py       # One-shot frame analysis with structured JSON output
 |-- dashboard/
 |   |-- server.py           # FastAPI app, WebSocket, operator controls, access control
@@ -225,14 +226,7 @@ Tello-autonomous/
 cd dashboard\frontend; npm test
 ```
 
-Python: 233 tests in 10 files. `test_safety_core.py` (63), `test_live_agent.py` (46),
-`test_toolkit.py` (27), `test_server.py` (27), `test_agent.py` (19),
-`test_live_latency.py` (14), `test_vision.py` (13), `test_search.py` (11),
-`test_model_config.py` (9), `test_tracing.py` (4). No test calls the real
-Gemini API or a real drone.
-
-Frontend: 62 Vitest tests in 9 files (`App`, `audio`, `dashboard-state`,
-`format`, `hotkeys`, `PreflightPanel`, `timeline`, `trail`, `video-stream`).
+The offline suites use simulated toolkits, local transports, and fake model sessions. Neither a key nor a drone is required. See [the checklist](docs/v2-checklist.md) for local benchmarks and tests requiring hardware.
 
 Useful checks:
 
@@ -273,7 +267,7 @@ See [docs/safety.md](docs/safety.md).
 - Verify on the first real flight: the IMU yaw sign self-calibrates on the first rotation of 20° or more, so dead-reckoned x/y may be mirrored before that.
 - Also verify the Live API `turn_coverage` behaviour with real video (how frames sent outside speech are counted).
 - `gemini-robotics-er-2-preview` is configured and priced but unused.
-- Text-agent turns are slow: "take off, look, land" takes about 30 s with `gemini-3.8-flash`.
+- Multi-step text-agent turns make several model calls. Re-measure latency with your account before choosing a planner.
 - Open-mic voice mode mutes the mic while TelloAI speaks (echo gate), so you can't talk over it. Use headphones, or the dashboard's push-to-talk for real barge-in.
 - Live sessions record one trace per session, completed only when the session stops, so Live tool calls don't appear in the Traces tab while the session runs.
 - Dead reckoning drifts. The geofence is a soft boundary, not a guarantee.

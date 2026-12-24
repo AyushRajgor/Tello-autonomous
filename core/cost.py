@@ -7,6 +7,7 @@ Cost Calculator for LLM calls based on tokens.
 # Scheduled increases (not yet applied): gemini-3.8-flash goes to $1.50 / $7.50
 # and gemini-robotics-er-2-preview to $2.00 / $10.00 on 2027-01-01.
 MODEL_PRICING = {
+    "gemini-helium": {"input": 1.50, "output": 7.50, "thinking": 7.50},
     "gemini-3.8-flash": {
         "input": 0.75,
         "output": 3.75,
@@ -19,7 +20,8 @@ MODEL_PRICING = {
     },
     # Live API text rates. Audio is billed at $3.00/M in and $12.00/M out,
     # image/video input at $1.00/M.
-    "gemini-3.8-live": {
+    "gemini-decision-2": {"input": 0.10, "output": 0, "thinking": 0},
+    "gemini-live-1": {
         "input": 0.75,
         "output": 4.50,
         "thinking": 0.00,

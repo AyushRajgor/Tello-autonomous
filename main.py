@@ -206,7 +206,11 @@ def run_dashboard_mode(toolkit: TelloToolkit, tracer, watchdog: SafetyWatchdog, 
     dash.watchdog = watchdog
     dash.use_live = use_live
 
-    if use_live:
+    if not GEMINI_API_KEY and toolkit.simulate:
+        dash.use_live = False
+        dash.live_agent = dash.agent = None
+        logger.info("Manual simulator only (no Gemini key)")
+    elif use_live:
         from voice.gemini_live import LiveAgent
         # The browser sends audio only while the talk button is held.
         dash.live_agent = LiveAgent(toolkit, tracer=tracer, push_to_talk=True)
@@ -241,7 +245,7 @@ def main():
     args = parser.parse_args()
 
     # Check API key
-    if not GEMINI_API_KEY:
+    if not GEMINI_API_KEY and not (args.simulate and args.dashboard):
         logger.error("GEMINI_API_KEY not set. Copy .env.example to .env and add your key.")
         sys.exit(1)
 

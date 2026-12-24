@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ListChecks, Shield, Gamepad2 } from "lucide-react";
 import * as React from "react";
 
 import { cn } from "@/lib/utils";
@@ -56,6 +56,7 @@ export function Panel({
   className?: string;
   children: React.ReactNode;
 } & Omit<React.ComponentProps<"section">, "title" | "children">) {
+  const Icon = !collapsibleId ? Shield : collapsibleId === "checks" ? ListChecks : Gamepad2;
   const [open, toggle] = useRememberedOpen(collapsibleId);
   const bodyId = React.useId();
 
@@ -64,7 +65,7 @@ export function Panel({
       <section aria-label={title} className={cn("surface flex flex-col gap-4 p-4", className)} {...props}>
         <header className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold">{title}</h2>
+            <h2 className="text-sm font-semibold"><Icon aria-hidden="true" />{title}</h2>
             {description ? <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{description}</p> : null}
           </div>
           {aside ? <div className="shrink-0">{aside}</div> : null}
@@ -87,7 +88,7 @@ export function Panel({
               onClick={toggle}
               className="cursor-pointer text-start outline-none after:absolute after:-inset-x-2 after:-inset-y-2.5 after:rounded-lg focus-visible:after:ring-[3px] focus-visible:after:ring-ring/50"
             >
-              {title}
+              <Icon aria-hidden="true" />{title}
             </button>
           </h2>
           <div className="flex min-h-5 shrink-0 items-center gap-2">

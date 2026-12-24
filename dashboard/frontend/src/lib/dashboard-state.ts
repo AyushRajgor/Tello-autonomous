@@ -30,7 +30,7 @@ export type SafetyAlert = {
   receivedAt: number;
 };
 
-export type DashboardMode = "live" | "legacy" | "unknown";
+export type DashboardMode = "live" | "legacy" | "manual" | "unknown";
 
 export type DashboardModel = {
   mode: DashboardMode;

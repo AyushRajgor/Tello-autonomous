@@ -4,7 +4,7 @@ How a request flows through the system, step by step. This doc walks through eve
 
 ## Paths covered
 
-1. [Live voice turn](#1-live-voice-turn---voice-default-dashboard): end-to-end voice conversation over `gemini-3.8-live`
+1. [Live voice turn](#1-live-voice-turn---voice-default-dashboard): end-to-end voice conversation over `gemini-live-1`
 2. [Text-agent turn](#2-text-agent-turn-default-text-mode---legacy-agent): multi-step function-calling loop on `gemini-3.8-flash`
 3. [Dashboard push-to-talk](#3-dashboard-push-to-talk): browser mic → server → Live API
 4. [Tool execution inside the toolkit](#4-tool-execution-inside-the-toolkit)
@@ -169,7 +169,7 @@ sequenceDiagram
     B->>WS: {"type":"audio_end"}
     WS->>Q: end
     Q->>LA: end_user_turn()
-    Note over LA: 300 ms tail, then activity_end
+    Note over LA: Final PCM packet, then activity_end
     LA->>GM: activity_end
     GM-->>LA: tool_call + audio + transcripts
     LA->>Sp: on_audio(pcm)

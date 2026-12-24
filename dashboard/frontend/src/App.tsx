@@ -1,4 +1,4 @@
-import { Monitor, Moon, Settings, Sun } from "lucide-react";
+import { Activity, MessagesSquare, SlidersHorizontal, Monitor, Moon, Settings, Sun } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import * as React from "react";
 
@@ -48,7 +48,7 @@ type Settings = {
   showFps: boolean;
 };
 
-const DEFAULT_SETTINGS: Settings = { theme: "system", camera: true, voice: true, showLatency: true, showFps: true };
+const DEFAULT_SETTINGS: Settings = { theme: "light", camera: true, voice: true, showLatency: true, showFps: true };
 const SETTINGS_KEY = "telloai.settings";
 /** Give up on the "AI working" indicator if no reply ever arrives. */
 const AWAIT_REPLY_TIMEOUT_MS = 45_000;
@@ -72,15 +72,16 @@ export function App() {
   const [micActive, setMicActive] = React.useState(false);
   const [settings, setSettings] = React.useState<Settings>(loadSettings);
   const [fps, setFps] = React.useState(0);
+  const [latencies, setLatencies] = React.useState({ voice_latency_ms: [] as number[], first_tool_ms: [] as number[] });
   const [latencyMs, setLatencyMs] = React.useState<number | null>(null);
   const [awaitingSince, setAwaitingSince] = React.useState<number | null>(null);
   const [trail, setTrail] = React.useState<TrailPoint[]>([{ x: 0, y: 0 }]);
+  const [activeTab, setActiveTab] = React.useState("log");
   const [draft, setDraft] = React.useState("");
   const composerInputRef = React.useRef<HTMLInputElement | null>(null);
   const socketRef = React.useRef<WebSocket | null>(null);
-  const audioRef = React.useRef<PushToTalkAudio | null>(null);
+  const micTurn = React.useRef<{ audio: PushToTalkAudio; socket: WebSocket; started: boolean; ending: boolean } | null>(null);
   const frameLoopRef = React.useRef<FrameRequestLoop | null>(null);
-  const micActiveRef = React.useRef(false);
   const frameCountRef = React.useRef(0);
 
   const setSetting = React.useCallback(<K extends keyof Settings>(key: K, value: Settings[K]) => {
@@ -101,6 +102,69 @@ export function App() {
     setModel((current) => reduceDashboardMessage(current, { type: "chat", role: "system", text }));
   }, []);
 
+  const discardMic = React.useCallback(() => {
+    const turn = micTurn.current;
+    micTurn.current = null;
+    setMicActive(false);
+    void turn?.audio.stop();
+  }, []);
+
+  const stopMic = React.useCallback(async () => {
+    const turn = micTurn.current;
+    if (!turn || turn.ending) return;
+    if (!turn.started) {
+      discardMic();
+      return;
+    }
+    turn.ending = true;
+    await turn.audio.stop(); // deliver the last partial packet before audio_end
+    if (micTurn.current !== turn) return;
+    micTurn.current = null;
+    setMicActive(false);
+    if (sendJson(turn.socket, { type: "audio_end" })) setAwaitingSince(Date.now());
+  }, [discardMic]);
+
+  const startMic = React.useCallback(async () => {
+    const socket = socketRef.current;
+    if (micTurn.current) return;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      appendSystemMessage("Microphone unavailable while the dashboard socket is offline.");
+      return;
+    }
+
+    setActiveTab("log");
+    const turn = { audio: new PushToTalkAudio(), socket, started: false, ending: false };
+    micTurn.current = turn;
+    try {
+      await turn.audio.start(
+        (frame) => {
+          if (micTurn.current === turn && turn.started && socket.readyState === WebSocket.OPEN) socket.send(frame);
+        },
+        () => {
+          if (micTurn.current === turn) void stopMic();
+        }
+      );
+      // audio_start releases a human STOP. Permission and setup must succeed
+      // first, with no intervening operator action or socket replacement.
+      if (micTurn.current !== turn) return;
+      if (!sendJson(socket, { type: "audio_start" })) {
+        discardMic();
+        return;
+      }
+      turn.started = true;
+      setLatencyMs(null);
+      setMicActive(true);
+    } catch (error) {
+      if (micTurn.current !== turn) return;
+      discardMic();
+      appendSystemMessage(error instanceof Error ? error.message : "Could not start microphone.");
+    }
+  }, [appendSystemMessage, discardMic, stopMic]);
+
+  React.useEffect(() => {
+    if (!settings.voice) void stopMic();
+  }, [settings.voice, stopMic]);
+
   React.useEffect(() => {
     if (typeof window === "undefined" || !("WebSocket" in window)) {
       setConnection("disconnected");
@@ -112,9 +176,7 @@ export function App() {
 
     function connect() {
       setConnection("connecting");
-      const socket = new WebSocket(
-        buildWebSocketUrl(window.location.protocol, window.location.host, getDashboardToken())
-      );
+      const socket = new WebSocket(buildWebSocketUrl(window.location.protocol, window.location.host, getDashboardToken()));
       socketRef.current = socket;
 
       socket.onopen = () => {
@@ -135,17 +197,25 @@ export function App() {
           return;
         }
 
+        if (payload.type === "operator_result") {
+          if (micTurn.current && !micTurn.current.started) discardMic();
+          setAwaitingSince(null);
+        }
         if (payload.type === "frame") {
           frameCountRef.current += 1;
           frameLoopRef.current?.markFrameReceived();
         }
         if (payload.type === "metric") {
           const metric = payload as { name?: string; value?: number };
-          if (metric.name === "voice_latency_ms") {
-            const value = Number(metric.value);
-            if (Number.isFinite(value)) {
-              setLatencyMs(value);
-            }
+          const { name, value } = metric;
+          if (
+            (name === "voice_latency_ms" || name === "first_tool_ms") &&
+            typeof value === "number" &&
+            Number.isFinite(value) &&
+            value >= 0
+          ) {
+            if (name === "voice_latency_ms") setLatencyMs(value);
+            setLatencies((history) => ({ ...history, [name]: [...history[name].slice(-49), value] }));
           }
           return;
         }
@@ -166,6 +236,10 @@ export function App() {
 
       socket.onclose = () => {
         if (socketRef.current === socket) {
+          discardMic();
+          setModel((current) => ({ ...current, frameSrc: undefined }));
+          setLatencyMs(null);
+          setAwaitingSince(null);
           socketRef.current = null;
         }
         if (!cancelled) {
@@ -182,10 +256,11 @@ export function App() {
       if (reconnectTimer) {
         clearTimeout(reconnectTimer);
       }
+      discardMic();
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [appendSystemMessage]);
+  }, [appendSystemMessage, discardMic]);
 
   React.useEffect(() => {
     if (typeof fetch !== "function") {
@@ -262,6 +337,9 @@ export function App() {
   // Frames-per-second meter (counts frame payloads over a 1s window).
   React.useEffect(() => {
     const timer = setInterval(() => {
+      if (!frameCountRef.current) {
+        setModel((current) => (current.frameSrc ? { ...current, frameSrc: undefined } : current));
+      }
       setFps(frameCountRef.current);
       frameCountRef.current = 0;
     }, 1000);
@@ -288,6 +366,7 @@ export function App() {
   const sendCommand = React.useCallback(
     (text: string, keepHold = false) => {
       setLatencyMs(null);
+      if (micTurn.current && !micTurn.current.started) discardMic();
       const payload = keepHold ? { type: "command", text, keep_hold: true } : { type: "command", text };
       const sent = sendJson(socketRef.current, payload);
       if (!sent) {
@@ -296,31 +375,35 @@ export function App() {
       }
       setAwaitingSince(Date.now());
     },
-    [appendSystemMessage]
+    [appendSystemMessage, discardMic]
   );
 
   // Direct operator control — bypasses the AI entirely.
-  const sendOperatorAction = React.useCallback((action: OperatorAction, args?: OperatorArgs) => {
-    if (sendOperator(socketRef.current, action, args)) {
-      return;
-    }
-    const label = describeOperatorAction(action, args as Record<string, unknown> | undefined);
-    const safetyCritical = action === "hover" || action === "land" || action === "emergency_stop";
-    setModel((current) =>
-      pushAlert(
-        reduceDashboardMessage(current, {
-          type: "chat",
-          role: "system",
-          text: `${label} not sent — the dashboard socket is offline.`
-        }),
-        {
-          level: safetyCritical ? "critical" : "warning",
-          code: "socket_offline",
-          message: `${label} NOT sent — the dashboard is offline and cannot reach the drone.`
-        }
-      )
-    );
-  }, []);
+  const sendOperatorAction = React.useCallback(
+    (action: OperatorAction, args?: OperatorArgs) => {
+      if (micTurn.current && !micTurn.current.started) discardMic();
+      if (sendOperator(socketRef.current, action, args)) {
+        return;
+      }
+      const label = describeOperatorAction(action, args as Record<string, unknown> | undefined);
+      const safetyCritical = action === "hover" || action === "land" || action === "emergency_stop";
+      setModel((current) =>
+        pushAlert(
+          reduceDashboardMessage(current, {
+            type: "chat",
+            role: "system",
+            text: `${label} not sent — the dashboard socket is offline.`
+          }),
+          {
+            level: safetyCritical ? "critical" : "warning",
+            code: "socket_offline",
+            message: `${label} NOT sent — the dashboard is offline and cannot reach the drone.`
+          }
+        )
+      );
+    },
+    [discardMic]
+  );
 
   const handleStop = React.useCallback(() => sendOperatorAction("hover"), [sendOperatorAction]);
   const handleLand = React.useCallback(() => sendOperatorAction("land"), [sendOperatorAction]);
@@ -330,53 +413,6 @@ export function App() {
   }, []);
 
   useOperatorHotkeys({ onStop: handleStop, onLand: handleLand });
-
-  const startMic = React.useCallback(async () => {
-    if (micActiveRef.current) {
-      return;
-    }
-    if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-      appendSystemMessage("Microphone unavailable while the dashboard socket is offline.");
-      return;
-    }
-
-    try {
-      const audio = audioRef.current ?? new PushToTalkAudio();
-      audioRef.current = audio;
-      setLatencyMs(null);
-      sendJson(socketRef.current, { type: "audio_start" });
-      await audio.start((frame) => {
-        if (socketRef.current?.readyState === WebSocket.OPEN) {
-          socketRef.current.send(frame);
-        }
-      });
-      micActiveRef.current = true;
-      setMicActive(true);
-    } catch (error) {
-      appendSystemMessage(error instanceof Error ? error.message : "Could not start microphone.");
-      micActiveRef.current = false;
-      setMicActive(false);
-    }
-  }, [appendSystemMessage]);
-
-  const stopMic = React.useCallback(async () => {
-    if (!micActiveRef.current) {
-      return;
-    }
-
-    micActiveRef.current = false;
-    setMicActive(false);
-    if (sendJson(socketRef.current, { type: "audio_end" })) {
-      setAwaitingSince(Date.now());
-    }
-    await audioRef.current?.stop();
-  }, []);
-
-  React.useEffect(() => {
-    return () => {
-      void audioRef.current?.stop();
-    };
-  }, []);
 
   const snapshot = React.useMemo<DashboardSnapshot>(
     () => ({
@@ -404,7 +440,7 @@ export function App() {
     simulated: model.simulated,
     linkLost,
     battery,
-    video: videoStatus.active && settings.camera,
+    video: connected && videoStatus.active && settings.camera && !!model.frameSrc,
     mode: model.mode,
     operatorHold
   });
@@ -415,7 +451,7 @@ export function App() {
   }, []);
 
   return (
-    <div className="flex min-h-dvh flex-col xl:h-dvh xl:overflow-hidden">
+    <div className="flight-console">
       <a
         href="#camera"
         className="sr-only rounded-md bg-card px-3 py-2 text-sm font-medium shadow-overlay focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50"
@@ -435,71 +471,96 @@ export function App() {
       />
 
       {/* DOM order is reading order: camera and flight data, conversation, then controls. */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-4 pb-28 lg:grid-cols-[minmax(0,1fr)_340px] lg:pb-4 xl:grid-cols-[minmax(0,1fr)_minmax(320px,380px)_340px]">
-        <main id="camera" tabIndex={-1} className="flex min-h-0 min-w-0 flex-col gap-4 outline-none">
+      <div className="workspace">
+        <main id="camera" tabIndex={-1} className="deck-view outline-none">
           <SafetyBanners operatorHold={operatorHold} onResume={handleResume} />
-          <VideoStage
-            frameSrc={model.frameSrc}
-            videoStatus={videoStatus}
-            cameraOn={settings.camera}
-            fps={settings.showFps ? fps : null}
-            latencyMs={settings.showLatency ? latencyMs : null}
-            linkLost={linkLost}
-          />
-          <FlightData x={position.x} y={position.y} heading={heading} height={height} speed={speed} trail={trail} />
+          <div className="instrument surface">
+            <VideoStage
+              simulated={model.simulated}
+              position={position}
+              heading={heading}
+              trail={trail}
+              onInspect={
+                connected && (model.mode === "live" || model.mode === "legacy")
+                  ? () => {
+                      setActiveTab("log");
+                      sendCommand("check frame", true);
+                    }
+                  : undefined
+              }
+              frameSrc={connected ? model.frameSrc : undefined}
+              videoStatus={videoStatus}
+              cameraOn={settings.camera}
+              fps={settings.showFps ? fps : null}
+              latencyMs={settings.showLatency ? latencyMs : null}
+              linkLost={linkLost}
+            />
+            <FlightData x={position.x} y={position.y} heading={heading} height={height} speed={speed} />
+          </div>
         </main>
 
-        <section
-          aria-label="Conversation"
-          className="surface flex min-h-0 flex-col overflow-hidden max-xl:h-[560px] lg:col-start-1 xl:col-start-2 xl:row-start-1"
-        >
-          <Tabs defaultValue="log" className="flex min-h-0 flex-1 flex-col gap-0">
-            <div className="p-3 pb-0">
-              <TabsList className="w-full">
-                <TabsTrigger value="log">Log</TabsTrigger>
-                <TabsTrigger value="traces">Traces</TabsTrigger>
-                <TabsTrigger value="systems">Systems</TabsTrigger>
+        <section aria-label="Conversation" className="surface conversation flex min-h-0 flex-col overflow-hidden">
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="flex min-h-0 flex-1 flex-col gap-0">
+            <div className="log-tabs">
+              <TabsList variant="line">
+                <TabsTrigger value="log">
+                  <MessagesSquare />
+                  Mission log
+                </TabsTrigger>
+                <TabsTrigger value="traces">
+                  <Activity />
+                  Traces
+                </TabsTrigger>
+                <TabsTrigger value="systems">
+                  <SlidersHorizontal />
+                  Systems
+                </TabsTrigger>
               </TabsList>
             </div>
             <TabsContent value="log" className="mt-0 min-h-0 data-[state=active]:flex data-[state=active]:flex-col">
-              <MissionLog messages={model.messages} tools={model.tools} onSuggest={suggest} />
+              <MissionLog messages={model.messages} tools={model.tools} onSuggest={suggest} manual={model.mode === "manual"} />
             </TabsContent>
             <TabsContent value="traces" className="mt-0 min-h-0 overflow-y-auto overscroll-contain">
               <TracePanel traces={model.traces} />
             </TabsContent>
             <TabsContent value="systems" className="mt-0 min-h-0 overflow-y-auto overscroll-contain">
-              <SystemPanels snapshot={snapshot} micActive={micActive} />
+              <SystemPanels latencies={latencies} snapshot={snapshot} micActive={micActive} />
             </TabsContent>
           </Tabs>
           <Composer
             value={draft}
             onChange={setDraft}
-            onSend={sendCommand}
+            onSend={(text) => {
+              setActiveTab("log");
+              sendCommand(text);
+            }}
             onMicStart={startMic}
             onMicStop={stopMic}
             micActive={micActive}
             awaitingReply={awaitingSince !== null}
-            voiceEnabled={settings.voice}
+            manual={model.mode === "manual"}
+            voiceEnabled={settings.voice && model.mode === "live"}
             inputRef={composerInputRef}
           />
         </section>
 
-        {/* The scroller clips at its padding edge, so -m-1.5/p-1.5 leaves room for
-            the panels' outer ring and shadow; top and max-h absorb the 6px. */}
-        <aside
-          aria-label="Controls"
-          className="flex min-h-0 flex-col gap-4 lg:sticky lg:top-[4.125rem] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:-m-1.5 lg:max-h-[calc(100dvh-4.75rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:p-1.5 xl:static xl:col-start-3 xl:row-span-1 xl:max-h-none xl:self-stretch"
-        >
+        <aside aria-label="Controls" className="flight-sidebar">
           {/* Safety never folds: Space/Esc are ignored while typing, so this Stop must stay one click away. */}
           <Panel title="Safety">
             <EmergencyControls onOperator={sendOperatorAction} connected={connected} />
           </Panel>
-          <Panel title="Manual flight" description="Sent straight to the drone. Safety limits still apply." collapsibleId="manual-flight">
-            <FlightControls onOperator={sendOperatorAction} onCommand={sendCommand} flying={isFlying} battery={battery} />
+          <Panel title="Manual flight" collapsibleId="manual-flight">
+            <FlightControls
+              onOperator={sendOperatorAction}
+              onCommand={sendCommand}
+              manual={model.mode === "manual"}
+              flying={isFlying}
+              battery={battery}
+            />
           </Panel>
           <Panel
             title={isFlying ? "Flight checks" : "Pre-flight checks"}
-            aside={<VerdictBadge verdict={preflightVerdict(checks)} />}
+            aside={<VerdictBadge flying={isFlying} simulated={model.simulated} verdict={preflightVerdict(checks)} />}
             collapsibleId="checks"
           >
             <PreflightList checks={checks} />
@@ -602,7 +663,12 @@ function SettingsMenu({
                 <span className="text-sm">{label}</span>
                 <span className="text-[13px] text-muted-foreground">{hint}</span>
               </Label>
-              <Switch id={`set-${key}`} checked={settings[key]} onCheckedChange={(value) => onChange(key, value)} className="mt-0.5" />
+              <Switch
+                id={`set-${key}`}
+                checked={settings[key]}
+                onCheckedChange={(value) => onChange(key, value)}
+                className="mt-0.5"
+              />
             </div>
           ))}
         </div>

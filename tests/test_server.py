@@ -124,7 +124,7 @@ class TestAccessControl:
     def test_allowed_origin_accepted(self, client):
         with client.websocket_connect("/ws", headers={"origin": "http://localhost:8080"}) as ws:
             assert ws.receive_json()["type"] == "state"
-            assert ws.receive_json() == {"type": "mode", "mode": "legacy", "simulated": True}
+            assert ws.receive_json() == {"type": "mode", "mode": "manual", "simulated": True}
 
     def test_vite_dev_origin_accepted(self, client):
         with client.websocket_connect("/ws", headers={"origin": "http://127.0.0.1:5173"}) as ws:
@@ -238,7 +238,7 @@ class TestOperator:
         with client.websocket_connect("/ws") as ws:
             ws.send_json({"type": "command", "text": "hello drone"})
             msg = receive_until(ws, "chat")
-            assert msg["text"] == "No agent configured."
+            assert "Manual simulator" in msg["text"]
             assert toolkit.state.operator_hold is True
             ws.send_json({"type": "audio_start"})
             ws.send_json({"type": "get_frame"})
@@ -429,3 +429,78 @@ class TestWatchdogBridge:
                 assert receive_until(ws, "safety")["code"] == "link_restored"
         server.clients.clear()
         assert live.notices == []
+
+
+def test_capture_never_blocks_stop_or_queues_frames(client, toolkit, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def slow_capture():
+        calls.append(True)
+        started.set()
+        assert release.wait(3)
+        return {"success": False}
+
+    monkeypatch.setattr(toolkit, "get_frame", slow_capture)
+    with client.websocket_connect("/ws") as ws:
+        try:
+            ws.send_json({"type": "get_frame"})
+            assert started.wait(2)
+            ws.send_json({"type": "get_frame"})
+            assert send_operator(ws, "hover")["result"]["success"]
+            assert toolkit.state.operator_hold
+            assert len(calls) == 1
+        finally:
+            release.set()
+
+
+def test_status_never_calls_model_or_lifts_stop(client, toolkit):
+    toolkit.state.operator_hold = True
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "command", "text": "Status?"})
+        assert receive_until(ws, "chat")["role"] == "user"
+        assert "Battery" in receive_until(ws, "chat")["text"]
+        assert toolkit.state.operator_hold
+
+
+@pytest.mark.parametrize("placeholder", [True, False])
+def test_decision_is_advisory(client, toolkit, monkeypatch, placeholder):
+    toolkit.state.operator_hold = True
+    monkeypatch.setattr(server, "GEMINI_API_KEY", "test")
+    monkeypatch.setattr(toolkit, "use_webcam", True)
+    monkeypatch.setattr(toolkit, "_webcam", object())
+    called = []
+
+    async def inspect(image):
+        called.append(image)
+        return "Possible obstruction"
+
+    monkeypatch.setattr(server, "check_frame", inspect)
+    frame = {"success": True, "image_base64": "jpeg"}
+    if placeholder:
+        frame["note"] = "Simulated frame"
+    monkeypatch.setattr(toolkit, "get_frame", lambda: frame)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "command", "text": "check frame"})
+        assert receive_until(ws, "chat")["role"] == "user"
+        answer = receive_until(ws, "chat")
+        assert answer["role"] == "system"
+        assert ("Possible obstruction" in answer["text"]) == (not placeholder)
+        assert called == ([] if placeholder else ["jpeg"])
+        assert toolkit.state.operator_hold
+
+
+def test_queued_mic_start_cannot_lift_a_newer_stop(toolkit, monkeypatch):
+    import asyncio
+    live = FakePTTLiveAgent()
+    monkeypatch.setattr(server, "live_agent", live)
+
+    async def scenario():
+        queue = asyncio.Queue()
+        for item in [("begin", toolkit.stop_epoch), ("audio", b"late"), ("end", None), ("stop", None)]:
+            queue.put_nowait(item)
+        toolkit.operator_command("hover")
+        await server._live_input_worker(queue)
+        assert not live.calls
+        assert toolkit.operator_hold
+    asyncio.run(scenario())

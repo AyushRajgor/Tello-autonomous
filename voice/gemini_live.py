@@ -1,5 +1,5 @@
 """
-Gemini Live voice agent (MODELS["live"], gemini-3.8-live).
+Gemini Live voice agent (MODELS["live"], gemini-live-1).
 
 One logical Live API session hears the user, sees the drone camera and flies
 the drone through TelloToolkit:
@@ -14,10 +14,10 @@ the drone through TelloToolkit:
     push_to_talk=False (CLI)       Server VAD on an open mic, with a
                        half-duplex echo gate so laptop speakers don't make the
                        model interrupt itself (headphones recommended).
-- Video: drone camera frames as JPEG, never more than 1 FPS. gemini-3.8-live
+- Video: drone camera frames as JPEG, never more than 1 FPS. gemini-live-1
   puts video into user turns by default, so push-to-talk mode only sends
   frames while the user is talking, while tools run, and right after a move.
-- Tools are declared BLOCKING (3.8 defaults to async; a drone action must
+- Tools are declared BLOCKING (Live defaults to async; a drone action must
   finish before the model continues). Each call runs as its own task keyed by
   call id, so the receive loop keeps reading go_away and tool_call_cancellation
   while the drone moves. A cancelled in-flight motion is aborted with
@@ -178,7 +178,7 @@ def _build_live_tools() -> list[types.Tool]:
         decl_kwargs: dict[str, Any] = {
             "name": schema["name"],
             "description": schema["description"],
-            # gemini-3.8-live defaults to NON_BLOCKING (async) tools. Drone
+            # gemini-live-1 defaults to NON_BLOCKING (async) tools. Drone
             # actions must finish before the model continues talking/acting.
             "behavior": types.Behavior.BLOCKING,
         }
@@ -194,9 +194,9 @@ def _build_live_tools() -> list[types.Tool]:
 
 def build_live_config(push_to_talk: bool = False, resume_handle: Optional[str] = None) -> types.LiveConnectConfig:
     """
-    Typed connect config for gemini-3.8-live.
+    Typed connect config for gemini-live-1.
 
-    No thinking_config (unsupported on 3.8), no temperature (ignored), no
+    No thinking_config (fast mode for blocking calls), no temperature (ignored), no
     affective dialog (removed) and no proactivity (always on; setting it false errors).
     """
     if push_to_talk:
@@ -416,6 +416,7 @@ class LiveAgent:
         # release, or finalized VAD transcription) to the model's first output.
         self._turn_user_ts: float = 0.0
         self._last_user_audio_ts: float = 0.0
+        self._tool_latency_emitted = False
         self._latency_emitted: bool = False
         self._latency_start_locked: bool = False
 
@@ -480,12 +481,14 @@ class LiveAgent:
     # ── Latency bookkeeping ──
     def _start_latency_timer(self, lock: bool):
         self._turn_user_ts = time.perf_counter()
+        self._tool_latency_emitted = False
         self._latency_emitted = False
         self._latency_start_locked = lock
 
     def _reset_latency(self):
         self._turn_user_ts = 0.0
         self._last_user_audio_ts = 0.0
+        self._tool_latency_emitted = False
         self._latency_emitted = False
         self._latency_start_locked = False
 
@@ -520,7 +523,7 @@ class LiveAgent:
         if self.client is None:
             if not GEMINI_API_KEY:
                 raise RuntimeError("GEMINI_API_KEY not configured")
-            self.client = genai.Client(api_key=GEMINI_API_KEY)
+            self.client = genai.Client(api_key=GEMINI_API_KEY, http_options={"api_version": "v1beta"})
 
         # Fresh primitives: asyncio locks/events bind to the first loop that
         # waits on them, and a restarted agent may run on a different loop.
@@ -760,6 +763,7 @@ class LiveAgent:
         text = (text or "").strip()
         if not text:
             return
+        arrival_epoch = self.toolkit.stop_epoch
         session = await self._wait_for_session()
         if session is None:
             # Not delivered: keep any operator hold, or the model's next turn
@@ -767,14 +771,15 @@ class LiveAgent:
             await self._notify(self._link_down_message("message not sent"))
             return
         hold_was_set = self.toolkit.operator_hold
-        if release_hold:
-            self.toolkit.clear_operator_hold()  # new user intent
+        if release_hold and not self.toolkit.clear_operator_hold(arrival_epoch):
+            await self._notify("Command cancelled by a newer stop.")
+            return
         # Best effort: give the model a current view (rate-limited, so a no-op
         # if the pump just sent one).
         await self._push_frame(wait=False)
         self._start_latency_timer(lock=True)
         try:
-            # On gemini-3.8-live client content works for the whole session and
+            # On gemini-live-1 client content works for the whole session and
             # turn_complete=True always yields a turn — in both VAD modes (with
             # automatic activity detection off, realtime text would not).
             await session.send_client_content(
@@ -879,8 +884,11 @@ class LiveAgent:
         self._model_speaking = False
         self._utterance_buf = ""
 
+        arrival_epoch = self.toolkit.stop_epoch
         await self._emit(self._on_interrupt)   # flush host speaker
-        self.toolkit.clear_operator_hold()      # new user intent
+        if not self.toolkit.clear_operator_hold(arrival_epoch):
+            self._ptt_active = False
+            return
 
         session = self._session
         if session is not None and self._activity_session is not session:
@@ -905,11 +913,11 @@ class LiveAgent:
                 return
             task = asyncio.create_task(self._finish_user_turn(self._ptt_turn_seq), name="live_ptt_end")
             self._ptt_end_task = task
-        if wait:
+        if wait or not LIVE["ptt_tail_ms"]:
             await asyncio.wait({task})
 
     async def _finish_user_turn(self, seq: int):
-        tail_s = max(0.0, float(LIVE.get("ptt_tail_ms", 300))) / 1000.0
+        tail_s = max(0.0, float(LIVE["ptt_tail_ms"])) / 1000.0
         if tail_s:
             await asyncio.sleep(tail_s)
         if seq != self._ptt_turn_seq:
@@ -925,10 +933,16 @@ class LiveAgent:
     def _video_wanted(self) -> bool:
         if not self.push_to_talk:
             return True
-        # 3.8 includes video in user turns: only spend tokens when it matters.
+        # Live includes video in user turns: only spend tokens when it matters.
         return self._ptt_active or self._executing > 0
 
     def _capture_frame_jpeg(self) -> Optional[bytes]:
+        if not self.toolkit.simulate:
+            # Encode from the decoder directly, bypassing the dashboard JPEG
+            # and base64 round-trip. _push_frame catches capture errors.
+            return self.toolkit.capture_drone_jpeg(
+                max_side=LIVE["video_max_side"], quality=LIVE["video_jpeg_quality"]
+            )
         result = self.toolkit.get_frame()
         if not isinstance(result, dict) or not result.get("success"):
             return None
@@ -949,7 +963,9 @@ class LiveAgent:
 
     async def _push_frame(self, wait: bool) -> bool:
         """Capture and send a camera frame now, honoring the 1 FPS cap (wait for the slot if wait=True)."""
-        if self._session is None:
+        # A rate-limited post-move frame can own the lock for up to a second.
+        # Best-effort captures must not queue behind it.
+        if self._session is None or (not wait and self._frame_lock.locked()):
             return False
         async with self._frame_lock:
             delay = self._frame_interval - (time.monotonic() - self._last_frame_ts)
@@ -1014,7 +1030,12 @@ class LiveAgent:
         tool_call = getattr(response, "tool_call", None)
         if tool_call:
             self._finish_utterance(fallback=True)  # a stop word must beat any motion
-            self._schedule_tool_calls(getattr(tool_call, "function_calls", None) or [], session)
+            calls = getattr(tool_call, "function_calls", None) or []
+            self._schedule_tool_calls(calls, session)
+            if calls and self._turn_user_ts and not self._tool_latency_emitted:
+                self._tool_latency_emitted = True
+                ms = round((time.perf_counter() - self._turn_user_ts) * 1000)
+                self._spawn_bg(self._emit(self._on_metric, "first_tool_ms", ms))
 
         usage = getattr(response, "usage_metadata", None)
         if usage is not None:

@@ -9,7 +9,7 @@ Commands below use `python` for brevity. On Windows use `.\venv\Scripts\python.e
 | Command | Mode | Model path | Input | Output |
 |---|---|---|---|---|
 | `python main.py` | Text | Text agent (`gemini-3.8-flash`) | Keyboard | stdout |
-| `python main.py --voice` | Voice | Live (`gemini-3.8-live`), open mic | Microphone + keyboard | Aoede voice + stdout |
+| `python main.py --voice` | Voice | Live (`gemini-live-1`), open mic | Microphone + keyboard | Aoede voice + stdout |
 | `python main.py --voice-text` | Voice-text | Live | Keyboard | Aoede voice + stdout |
 | `python main.py --dashboard` | Dashboard | Live (default), push-to-talk | Browser chat, push-to-talk, buttons, hotkeys | Browser UI + **host** speakers |
 | `python main.py --dashboard --legacy-agent` | Dashboard (legacy) | Text agent | Browser chat, buttons, hotkeys | Browser UI only |
@@ -141,7 +141,7 @@ sequenceDiagram
 
 ```
 ============================================================
-  TelloAI Agent — Voice Mode (gemini-3.8-live)
+  TelloAI Agent — Voice Mode (gemini-live-1)
   Tip: use headphones — laptop speakers echo into the mic.
   Speak to the drone. Ctrl+C to exit.
   You can also type a message — just press Enter.
@@ -256,7 +256,7 @@ sequenceDiagram
     You->>JS: release
     JS->>Srv: {"type":"audio_end"}
     Srv->>LA: end_user_turn()
-    Note over LA: 300 ms tail, then activity_end
+    Note over LA: Final PCM packet, then activity_end
     LA-->>Srv: audio + transcripts + tool events
     Srv-->>JS: chat / tool / state messages
 ```

@@ -188,7 +188,7 @@ The Tello reports height and attitude but not 2D position. Each move is added to
 
 ## `core/agent.py` — `TelloAgent`
 
-The text agent (default text mode and `--dashboard --legacy-agent`), on `MODELS["vision_reasoning"]` (`gemini-3.8-flash`, thinking `medium`, `max_output_tokens` 4096, no temperature).
+The text agent (default text mode and `--dashboard --legacy-agent`), on `MODELS["vision_reasoning"]` (`gemini-3.8-flash`, thinking `low`, `max_output_tokens` 4096, no temperature).
 
 | Piece | Behaviour |
 |---|---|
@@ -230,7 +230,7 @@ Output goes to `logs/traces.jsonl` (one trace per line), the terminal (if `TRACI
 |---|---|---|---|
 | `gemini-3.8-flash` | 0.75 | 3.75 | 3.75 |
 | `gemini-3.5-flash-lite` | 0.30 | 2.50 | 2.50 |
-| `gemini-3.8-live` (text rates) | 0.75 | 4.50 | 0.00 |
+| `gemini-live-1` (text rates) | 0.75 | 4.50 | 0.00 |
 | `gemini-robotics-er-2-preview` | 1.00 | 5.00 | 5.00 |
 
 Live audio is billed at $3.00/M in and $12.00/M out, and image/video input at $1.00/M; the table only holds text rates. Scheduled increases on 2027-01-01 (not yet applied): `gemini-3.8-flash` to $1.50/$7.50, Robotics-ER 2 to $2.00/$10.00. Unknown models fall back to $0.50/$1.50.
@@ -239,7 +239,7 @@ Live audio is billed at $3.00/M in and $12.00/M out, and image/video input at $1
 
 ## `voice/gemini_live.py` — `LiveAgent`
 
-Persistent Gemini Live session (`gemini-3.8-live`) that hears the user, sees the drone camera and flies the drone through `toolkit.execute`.
+Persistent Gemini Live session (`gemini-live-1`) that hears the user, sees the drone camera and flies the drone through `toolkit.execute`.
 
 ### Lifecycle
 
@@ -263,8 +263,8 @@ await agent.stop()
 ### Session config (`build_live_config`)
 
 - Audio responses with the Aoede voice; input and output transcription on.
-- Tools from `TOOL_SCHEMAS` minus `LIVE["disabled_tools"]` (`get_frame`, `stream_on`, `stream_off`), every one declared **`BLOCKING`** (3.8 Live defaults to non-blocking).
-- No `thinking_config`, temperature, affective dialog or proactivity settings (unsupported or errors on 3.8).
+- Tools from `TOOL_SCHEMAS` minus `LIVE["disabled_tools"]` (`get_frame`, `stream_on`, `stream_off`), every one declared **`BLOCKING`** (Live 1 defaults to non-blocking).
+- No `thinking_config`, temperature, affective dialog or proactivity settings.
 - `media_resolution` LOW. Context-window compression (trigger 25,600 tokens, target 12,800) lifts the 2-minute audio+video session cap.
 - Session resumption handle on every connect.
 - Push-to-talk: automatic activity detection disabled, turn coverage `TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO`. Open mic: server VAD (low start sensitivity, 500 ms silence, 200 ms prefix), turn coverage `TURN_INCLUDES_ONLY_ACTIVITY`.
@@ -305,7 +305,7 @@ One-shot frame analysis. **The text agent no longer uses it** (frames go straigh
 
 | Function | Model | Output |
 |---|---|---|
-| `analyze_frame(image_b64, prompt, mode, context, trace_id, response_schema)` | `quick` → `gemini-3.5-flash-lite` (thinking minimal); `reasoning` → `gemini-3.8-flash` (thinking medium) | Text, or raw JSON when a schema is given |
+| `analyze_frame(image_b64, prompt, mode, context, trace_id, response_schema)` | `quick` → `gemini-3.5-flash-lite` (thinking minimal); `reasoning` → `gemini-3.8-flash` (thinking low) | Text, or raw JSON when a schema is given |
 | `describe_scene` | reasoning | Plain text |
 | `check_path_clear` | quick | `{clear, obstacle, distance_estimate}`; anything unparseable counts as **not clear** |
 | `search_for_object` | reasoning | `{found, location_in_frame, confidence, description, suggestion}`; unparseable → not found |
@@ -389,7 +389,7 @@ React 19 + Vite + Tailwind console, built to `dashboard/static_dist` (served und
 | Manual flight | `FlightControls` | Takeoff, 50 cm moves, 90° turns, flip forward (operator actions, single-flight in the toolkit); "Observe" asks the AI with `keep_hold: true`, so it never lifts a STOP |
 | Alerts and banners | `src/features/safety/SafetyAlerts.tsx`, `SafetyBanners.tsx` | Toasts for `safety` events (critical stays until dismissed); LINK LOST banner; "AI paused by operator" banner with **Resume AI** |
 | Hotkeys | `src/lib/hotkeys.ts` | Space → STOP, Esc → Land; capture phase; ignored while typing or inside overlays |
-| Push-to-talk | `src/lib/audio.ts` | `ScriptProcessorNode` (4096 samples) → 16 kHz PCM16 → binary frames |
+| Push-to-talk | `src/lib/audio.ts` | `AudioWorklet` (20 ms packets, 512-sample ScriptProcessor fallback) → 16 kHz PCM16 → binary frames |
 | Video | `src/lib/video-stream.ts` | Requests `get_frame` over the socket (target 30 FPS, one request in flight) |
 | Token | `src/lib/api.ts` | Copies `?token=` from the page URL to `/ws` and `/api` requests |
 
@@ -405,7 +405,7 @@ Run: `.\venv\Scripts\python.exe scripts\network_check.py`. Useful when the agent
 
 ## `tests/`
 
-233 pytest tests. Everything runs in simulation, against a `FakeTello`, or with fake Gemini clients; no API key or drone needed.
+261 pytest tests. Everything runs in simulation, against a `FakeTello`, or with fake Gemini clients; no API key or drone needed.
 
 | File | Covers |
 |---|---|
@@ -415,12 +415,14 @@ Run: `.\venv\Scripts\python.exe scripts\network_check.py`. Useful when the agent
 | `test_live_agent.py` | Live config, push-to-talk turns, tool tasks and cancellation, reconnects, stop words |
 | `test_live_latency.py` | `voice_latency_ms` metric |
 | `test_server.py` | Static/503 handling, Origin and token checks, operator messages, push-to-talk, watchdog bridge |
+| `test_dji_camera.py` | Decoder identity, stalled frames, JPEG reuse and Live framing |
+| `test_decision.py` | Decisions API wire format, unavailable or uncertain results |
 | `test_vision.py` | Structured output, safe defaults, spans |
 | `test_search.py` | Object search uses `execute()` off the loop and aborts safely |
 | `test_model_config.py` | Current model IDs, pricing entries, SDK pins, HTTP retry |
 | `test_tracing.py` | Trace lifecycle and serialization |
 
-Run: `.\venv\Scripts\python.exe -m pytest tests/ -q`. Frontend: `cd dashboard\frontend; npm test` (38 Vitest tests).
+Run: `.\venv\Scripts\python.exe -m pytest tests/ -q`. Frontend: `cd dashboard\frontend; npm test` (72 Vitest tests).
 
 ## See also
 

@@ -29,7 +29,7 @@ export function preflightChecks({
   return [
     { label: "Dashboard", detail: connected ? "Connected" : "Reconnecting", status: connected ? "go" : "nogo" },
     simulated
-      ? { label: "Drone link", detail: "Simulator. No real drone is connected", status: "warn" }
+      ? { label: "Drone link", detail: "Simulator only", status: "warn" }
       : { label: "Drone link", detail: linkLost ? "No telemetry" : "Receiving telemetry", status: linkLost ? "nogo" : "go" },
     {
       label: "Battery",
@@ -41,11 +41,11 @@ export function preflightChecks({
             : `${Math.round(battery)}% — charge above ${LIMITS.batteryWarnPct}% to take off`,
       status: battery === undefined ? "warn" : battery > LIMITS.batteryWarnPct ? "go" : "nogo"
     },
-    { label: "Video", detail: video ? "Streaming" : "No feed, so the AI can't see", status: video ? "go" : "warn" },
+    { label: "Video", detail: video ? "Streaming" : "No camera feed", status: video ? "go" : "warn" },
     {
       label: "AI",
-      detail: mode === "unknown" ? "Starting" : operatorHold ? "Paused by you" : mode === "live" ? "Gemini Live" : "Legacy agent",
-      status: mode === "unknown" || operatorHold ? "warn" : "go"
+      detail: mode === "manual" ? "Manual controls only" : mode === "unknown" ? "Starting" : operatorHold ? "Paused by you" : mode === "live" ? "Gemini Live" : "Legacy agent",
+      status: mode === "manual" || mode === "unknown" || operatorHold ? "warn" : "go"
     }
   ];
 }
@@ -102,7 +102,7 @@ export function PreflightList({ checks }: { checks: PreflightCheck[] }) {
   );
 }
 
-export function VerdictBadge({ verdict }: { verdict: "go" | "nogo" }) {
+export function VerdictBadge({ verdict, simulated, flying }: { verdict: "go" | "nogo"; simulated?: boolean; flying?: boolean }) {
   const Icon = verdict === "go" ? CircleCheck : CircleX;
   return (
     <span
@@ -112,7 +112,7 @@ export function VerdictBadge({ verdict }: { verdict: "go" | "nogo" }) {
       )}
     >
       <Icon className="size-3.5" aria-hidden="true" />
-      {verdict === "go" ? "Ready to fly" : "Not ready"}
+      {verdict === "nogo" ? "Not ready" : simulated ? "Simulation" : flying ? "In flight" : "Ready to fly"}
     </span>
   );
 }

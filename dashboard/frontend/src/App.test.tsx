@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "./App";
+import { PushToTalkAudio, type AudioFrameHandler } from "./lib/audio";
 
 class MockWebSocket {
   static OPEN = 1;
@@ -56,9 +57,58 @@ describe("dashboard app", () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.history.replaceState({}, "", "/");
     localStorage.clear();
+  });
+
+  it("does not release a newer STOP when microphone permission arrives late", async () => {
+    let allow!: () => void;
+    const permission = new Promise<void>((resolve) => { allow = resolve; });
+    vi.spyOn(PushToTalkAudio.prototype, "start").mockReturnValue(permission);
+    const stop = vi.spyOn(PushToTalkAudio.prototype, "stop").mockResolvedValue(undefined);
+    render(<App />);
+    act(() => mockSockets[0].onopen?.());
+    serverPush({ type: "mode", mode: "live", simulated: true });
+    fireEvent.click(screen.getByRole("button", { name: "Start voice message" }));
+    expect(mockSockets[0].sent).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /^Stop *Hover and pause the AI *Space$/ }));
+    await act(async () => { allow(); await permission; });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(sentPayloads()).toEqual([{ type: "operator", action: "hover" }]);
+  });
+
+  it("stops the device and discards any remaining packets on disconnect", async () => {
+    let deliver!: AudioFrameHandler;
+    vi.spyOn(PushToTalkAudio.prototype, "start").mockImplementation(async (onFrame) => { deliver = onFrame; });
+    const stop = vi.spyOn(PushToTalkAudio.prototype, "stop").mockResolvedValue(undefined);
+    render(<App />);
+    act(() => mockSockets[0].onopen?.());
+    serverPush({ type: "mode", mode: "live", simulated: true });
+    fireEvent.click(screen.getByRole("button", { name: "Start voice message" }));
+    await screen.findByRole("button", { name: "Stop recording" });
+    act(() => mockSockets[0].onclose?.());
+    deliver(new ArrayBuffer(64));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(sentPayloads()).toEqual([{ type: "audio_start" }]);
+  });
+
+  it("sends the final partial mic packet before ending a turn", async () => {
+    let deliver!: AudioFrameHandler;
+    const frame = new ArrayBuffer(64);
+    vi.spyOn(PushToTalkAudio.prototype, "start").mockImplementation(async (onFrame) => { deliver = onFrame; });
+    vi.spyOn(PushToTalkAudio.prototype, "stop").mockImplementation(async () => { deliver(frame); });
+    render(<App />);
+    act(() => mockSockets[0].onopen?.());
+    serverPush({ type: "mode", mode: "live", simulated: true });
+    fireEvent.click(screen.getByRole("button", { name: "Start voice message" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+    await waitFor(() => expect(mockSockets[0].sent).toHaveLength(3));
+    deliver(frame);
+    expect(mockSockets[0].sent).toEqual([
+      JSON.stringify({ type: "audio_start" }), frame, JSON.stringify({ type: "audio_end" })
+    ]);
   });
 
   it("renders the flight deck shell", () => {
@@ -126,7 +176,7 @@ describe("dashboard app", () => {
     expect(screen.queryByText(/show all checks/i)).not.toBeVisible();
     // The verdict stays in the header, and Stop stays one click away.
     expect(screen.getByText("Not ready")).toBeVisible();
-    expect(screen.getByRole("button", { name: "STOP — hover in place" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Stop *Hover and pause the AI *Space$/ })).toBeVisible();
 
     unmount();
     render(<App />);
@@ -182,7 +232,7 @@ describe("dashboard app", () => {
 
   it("STOP sends a direct operator hover, not a chat command", () => {
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "STOP — hover in place" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Stop *Hover and pause the AI *Space$/ }));
     expect(sentPayloads()).toEqual([{ type: "operator", action: "hover" }]);
   });
 
@@ -311,5 +361,27 @@ describe("dashboard app", () => {
     render(<App />);
     expect(mockSockets[0].url).toMatch(/\/ws\?token=s3cret$/);
   });
-});
 
+  it("reports first audio and tool latency independently and bounds history", () => {
+    render(<App />);
+    for (let value = 0; value <= 50; value++) {
+      serverPush({ type: "metric", name: "first_tool_ms", value });
+    }
+    serverPush({ type: "metric", name: "voice_latency_ms", value: 610 });
+    const tab = screen.getByRole("tab", { name: "Systems" });
+    fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
+    expect(screen.getByText("p50 25 ms · p95 48 ms · n=50")).toBeInTheDocument();
+    expect(screen.getByText("p50 610 ms · p95 610 ms · n=1")).toBeInTheDocument();
+  });
+
+  it("keeps a manual simulator distinct from a real camera and AI session", () => {
+    render(<App />);
+    serverPush({ type: "mode", mode: "manual", simulated: true });
+    expect(screen.getByText("Simulator · No camera")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start voice message" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Observe" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Flight map" }));
+    expect(screen.getByRole("img", { name: /map:/i })).toBeVisible();
+    expect(sentPayloads()).toEqual([]);
+  });
+});

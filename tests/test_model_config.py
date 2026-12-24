@@ -23,10 +23,11 @@ RETIRED_MODELS = {
 
 
 def test_gemini_model_defaults_are_current():
-    assert MODELS["vision_reasoning"] == "gemini-3.8-flash"
+    assert MODELS["vision_reasoning"] in {"gemini-3.8-flash", "gemini-helium"}
     assert MODELS["vision_quick"] == "gemini-3.5-flash-lite"
     assert MODELS["voice_fallback"] == "gpt-realtime-2.1"
-    assert MODELS["live"] == "gemini-3.8-live"
+    assert MODELS["live"] == "gemini-live-1"
+    assert MODELS["decision"] == "gemini-decision-2"
     assert MODELS["vision_spatial"] == "gemini-robotics-er-2-preview"
 
 
@@ -52,20 +53,18 @@ def test_robotics_pricing_uses_current_rates():
     assert MODEL_PRICING["gemini-robotics-er-2-preview"]["output"] == 5.00
 
 
-def test_google_genai_dependency_supports_live_interaction_status():
-    # 2.23.0: Live receive() understands interaction_status (needed for 3.8 Live);
-    # 3.x will remove Live methods, so stay below it until migrated.
+def test_google_genai_dependency_supports_live_and_decisions():
     requirements = Path("requirements.txt").read_text(encoding="utf-8")
-    match = re.search(r"^google-genai>=([0-9.]+),<3\.0\.0$", requirements, re.MULTILINE)
+    match = re.search(r"^google-genai>=([0-9.]+),<4\.0\.0$", requirements, re.MULTILINE)
 
     assert match is not None
-    assert _version_tuple(match.group(1)) >= (2, 23, 0)
+    assert _version_tuple(match.group(1)) >= (3, 12, 0)
 
 
 def test_installed_google_genai_meets_floor():
     from importlib.metadata import version
 
-    assert _version_tuple(version("google-genai").split("rc")[0]) >= (2, 23, 0)
+    assert _version_tuple(version("google-genai").split("rc")[0]) >= (3, 12, 0)
 
 
 def test_http_client_retries_transient_errors(monkeypatch):

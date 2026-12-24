@@ -1,7 +1,8 @@
+import captureUrl from "./capture-worklet.js?url&no-inline";
+
 export type AudioFrameHandler = (frame: ArrayBuffer) => void;
 
 const TARGET_SAMPLE_RATE = 16000;
-const BUFFER_SIZE = 4096;
 
 export function downsampleBuffer(
   buffer: Float32Array,
@@ -47,61 +48,101 @@ export function floatTo16BitPcm(buffer: Float32Array): Int16Array {
   return output;
 }
 
+// One instance per press. A cancelled permission prompt must never start a
+// later turn, even if the user has already reconnected to another socket.
 export class PushToTalkAudio {
-  private audioContext: AudioContext | undefined;
-  private mediaStream: MediaStream | undefined;
-  private source: MediaStreamAudioSourceNode | undefined;
-  private processor: ScriptProcessorNode | undefined;
+  private context?: AudioContext;
+  private stream?: MediaStream;
+  private source?: MediaStreamAudioSourceNode;
+  private worklet?: AudioWorkletNode;
+  private fallback?: ScriptProcessorNode;
+  private finishFlush?: () => void;
+  private stopping?: Promise<void>;
 
-  async start(onFrame: AudioFrameHandler) {
-    if (this.audioContext) {
+  async start(onFrame: AudioFrameHandler, onInterrupted: () => void) {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Microphone access requires HTTPS or localhost.");
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, noiseSuppression: true, echoCancellation: true, autoGainControl: true }
+    });
+    if (this.stopping) {
+      stream.getTracks().forEach((track) => track.stop());
       return;
     }
-
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        noiseSuppression: true,
-        echoCancellation: true,
-        autoGainControl: true
+    this.stream = stream;
+    try {
+      const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+      const context = new AudioContextCtor({ latencyHint: "interactive" });
+      this.context = context;
+      const source = context.createMediaStreamSource(stream);
+      this.source = source;
+      const emit = (input: Float32Array) => {
+        const pcm = floatTo16BitPcm(downsampleBuffer(input, context.sampleRate));
+        if (pcm.length) onFrame(pcm.buffer as ArrayBuffer);
+      };
+      if (context.audioWorklet && typeof AudioWorkletNode !== "undefined") {
+        try {
+          await context.audioWorklet.addModule(captureUrl);
+          if (this.stopping) return;
+          this.worklet = new AudioWorkletNode(context, "mic-capture");
+        } catch {
+          // Some browsers expose the API but block worklet module loading.
+        }
       }
-    });
-    const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
-    const context = new AudioContextCtor();
-    const source = context.createMediaStreamSource(stream);
-    const processor = context.createScriptProcessor(BUFFER_SIZE, 1, 1);
-
-    processor.onaudioprocess = (event) => {
-      const input = event.inputBuffer.getChannelData(0);
-      const downsampled = downsampleBuffer(input, context.sampleRate, TARGET_SAMPLE_RATE);
-      const pcm = floatTo16BitPcm(downsampled);
-      const frame = new ArrayBuffer(pcm.byteLength);
-      new Int16Array(frame).set(pcm);
-      onFrame(frame);
-    };
-
-    source.connect(processor);
-    processor.connect(context.destination);
-
-    this.mediaStream = stream;
-    this.audioContext = context;
-    this.source = source;
-    this.processor = processor;
+      if (this.stopping) return;
+      if (this.worklet) {
+        this.worklet.port.onmessage = ({ data }: MessageEvent<Float32Array | null>) => {
+          if (data === null) this.finishFlush?.();
+          else emit(data);
+        };
+        this.worklet.onprocessorerror = onInterrupted;
+        source.connect(this.worklet);
+        this.worklet.connect(context.destination);
+      } else {
+        const fallback = context.createScriptProcessor(512, 1, 1);
+        this.fallback = fallback;
+        fallback.onaudioprocess = (event) => emit(event.inputBuffer.getChannelData(0));
+        source.connect(fallback);
+        fallback.connect(context.destination);
+      }
+      stream.getTracks().forEach((track) => { track.onended = onInterrupted; });
+      if (context.state === "suspended") await context.resume();
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
   }
 
-  async stop() {
-    this.processor?.disconnect();
+  stop() {
+    return this.stopping ??= this.close();
+  }
+
+  private async close() {
+    this.stream?.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
     this.source?.disconnect();
-    this.mediaStream?.getTracks().forEach((track) => track.stop());
-
-    if (this.audioContext && this.audioContext.state !== "closed") {
-      await this.audioContext.close();
+    if (this.fallback) {
+      this.fallback.onaudioprocess = null;
+      this.fallback.disconnect();
     }
-
-    this.audioContext = undefined;
-    this.mediaStream = undefined;
-    this.source = undefined;
-    this.processor = undefined;
+    const node = this.worklet;
+    if (node) {
+      node.onprocessorerror = null;
+      // Do not block a turn indefinitely on a suspended or failed renderer.
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 75);
+        this.finishFlush = () => { clearTimeout(timer); resolve(); };
+        node.port.postMessage("flush");
+      });
+      node.port.onmessage = null;
+      node.port.close();
+      node.disconnect();
+    }
+    // Audio has been delivered. Device teardown can run behind audio_end.
+    if (this.context && this.context.state !== "closed") void this.context.close().catch(() => {});
   }
 }
 

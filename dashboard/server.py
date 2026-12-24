@@ -30,7 +30,7 @@ WebSocket protocol (browser -> server):
 
 Server -> browser:
   {"type": "state", "data": {...}}
-  {"type": "mode", "mode": "live" | "legacy", "simulated": bool}
+  {"type": "mode", "mode": "live" | "legacy" | "manual", "simulated": bool}
   {"type": "chat", "role": str, "text": str}
   {"type": "tool", "name", "args", "result", "status"}
   {"type": "operator_result", "action": str, "args": {...}, "result": {...}}
@@ -57,7 +57,8 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSock
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from config import DASHBOARD
+from config import DASHBOARD, GEMINI_API_KEY
+from vision.decision import check_frame
 from core.toolkit import TelloToolkit, parse_operator_text
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -235,8 +236,9 @@ async def _wire_live_callbacks():
         if _speaker is not None:
             _speaker.flush()
 
-    async def on_metric(name, value):
-        await broadcast({"type": "metric", "name": name, "value": value})
+    def on_metric(name, value):
+        # A slow dashboard must not delay the first audio chunk.
+        _spawn(broadcast({"type": "metric", "name": name, "value": value}))
 
     live_agent.on_audio(on_audio)
     live_agent.on_text(on_text)
@@ -378,6 +380,8 @@ async def websocket_endpoint(ws: WebSocket):
     live_queue: Optional[asyncio.Queue] = None
     live_worker: Optional[asyncio.Task] = None
     turn_open = False
+    capture = None
+    inspection = None
     dropped_audio = 0
     if use_live and live_agent is not None:
         live_queue = asyncio.Queue()
@@ -391,7 +395,7 @@ async def websocket_endpoint(ws: WebSocket):
             }))
             await ws.send_text(json.dumps({
                 "type": "mode",
-                "mode": "live" if use_live else "legacy",
+                "mode": "live" if use_live else "legacy" if agent else "manual",
                 "simulated": toolkit.simulate,
             }))
 
@@ -433,6 +437,10 @@ async def websocket_endpoint(ws: WebSocket):
                 user_text = str(msg.get("text") or "").strip()
                 if not user_text:
                     continue
+                if user_text.lower() == "check frame":
+                    if inspection is None or inspection.done():
+                        inspection = _spawn(_inspect_frame())
+                    continue
                 # Exact operator words typed in chat ("stop", "land", ...) act
                 # instantly without the AI, same as the text/voice CLIs.
                 action = parse_operator_text(user_text)
@@ -450,7 +458,7 @@ async def websocket_endpoint(ws: WebSocket):
                 # any operator hold and opens an explicit user turn (barge-in +
                 # fresh frame), in order with the audio that follows.
                 if live_queue is not None:
-                    live_queue.put_nowait(("begin", None))
+                    live_queue.put_nowait(("begin", toolkit.stop_epoch))
                     turn_open = True
                 logger.info("Mic ON (browser push-to-talk)")
 
@@ -461,12 +469,10 @@ async def websocket_endpoint(ws: WebSocket):
                 logger.info("Mic OFF")
 
             elif mtype == "get_frame" and toolkit:
-                frame = await asyncio.to_thread(toolkit.get_frame)
-                if frame.get("success"):
-                    await ws.send_text(json.dumps({
-                        "type": "frame",
-                        "image_base64": frame["image_base64"],
-                    }))
+                # A camera read may block. Keep receiving STOP and mic input,
+                # and drop duplicate requests while this client's grab runs.
+                if capture is None or capture.done():
+                    capture = _spawn(_send_frame(ws))
 
     except WebSocketDisconnect:
         pass
@@ -474,6 +480,9 @@ async def websocket_endpoint(ws: WebSocket):
         # Starlette raises RuntimeError if receive() is called after disconnect.
         logger.debug(f"Dashboard socket closed: {e}")
     finally:
+        for pending in (capture, inspection):
+            if pending is not None:
+                pending.cancel()
         if ws in clients:
             clients.remove(ws)
         if live_queue is not None and live_worker is not None:
@@ -487,6 +496,35 @@ async def websocket_endpoint(ws: WebSocket):
         logger.info(f"Dashboard client disconnected ({len(clients)} total)")
 
 
+async def _send_frame(ws: WebSocket):
+    try:
+        frame = await asyncio.to_thread(toolkit.get_frame)
+        # Never pass a failed webcam's grey placeholder off as a live feed.
+        if frame.get("success") and not (toolkit.use_webcam and frame.get("note")):
+            await ws.send_json({"type": "frame", "image_base64": frame["image_base64"]})
+    except (RuntimeError, WebSocketDisconnect):
+        pass  # disconnect during capture
+    except Exception:
+        logger.exception("Dashboard camera capture failed")
+
+
+async def _inspect_frame():
+    """Read-only Decisions API request. Never dispatch a tool or lift a hold."""
+    await broadcast({"type": "chat", "role": "user", "text": "Check frame"})
+    result = "Frame check unavailable. Connect a camera and configure Gemini."
+    if GEMINI_API_KEY and (await video_status())["active"]:
+        try:
+            frame = await asyncio.wait_for(asyncio.to_thread(toolkit.get_frame), timeout=5)
+            if frame.get("success") and not frame.get("note"):
+                result = await check_frame(frame["image_base64"])
+            else:
+                result = "Camera frame unavailable. Try again when video resumes."
+        except Exception:
+            logger.warning("Frame check failed", exc_info=True)
+            result = "Frame check unavailable. Verify the camera and Gemini access."
+    await broadcast({"type": "chat", "role": "system", "text": result})
+
+
 async def _maybe_await(value):
     if inspect.isawaitable(value):
         return await value
@@ -495,8 +533,14 @@ async def _maybe_await(value):
 
 async def _live_input_worker(queue: asyncio.Queue):
     """Forward one connection's push-to-talk input to the Live session, in order."""
+    discard_turn = False
     while True:
         kind, payload = await queue.get()
+        # A delayed mic start must never resume the drone after a newer STOP.
+        if kind == "begin":
+            discard_turn = toolkit.stop_epoch != payload
+        if discard_turn and kind in ("begin", "audio", "end"):
+            continue
         if kind == "stop":
             return
         agent_ = live_agent
@@ -567,6 +611,15 @@ async def _handle_operator(action: Any, args: Any, echo: Optional[str] = None):
 
 async def _handle_command(user_text: str, release_hold: bool = True):
     """Route chat command through either Live API or legacy agent."""
+    if toolkit and user_text.lower().rstrip("?") in {"status", "battery", "altitude", "heading"}:
+        state = toolkit.state
+        flight = "Flying" if state.is_flying else "Landed"
+        prefix = "Last known (link lost)" if not state.link_ok else "Simulator" if toolkit.simulate else "Telemetry"
+        text = (f"{prefix} · {flight} · Battery {state.battery_pct}% · "
+                f"Altitude {state.height_cm} cm · Heading {state.heading_deg:.0f}°")
+        await broadcast({"type": "chat", "role": "user", "text": user_text})
+        await broadcast({"type": "chat", "role": "system", "text": text})
+        return
     start = time.time()
 
     if use_live and live_agent is not None:
@@ -580,7 +633,7 @@ async def _handle_command(user_text: str, release_hold: bool = True):
 
     # Legacy path
     if agent is None:
-        await broadcast({"type": "chat", "role": "system", "text": "No agent configured."})
+        await broadcast({"type": "chat", "role": "system", "text": "Manual simulator. Use the flight controls or type status, stop, land or resume. Add GEMINI_API_KEY for AI commands."})
         return
 
     await broadcast({"type": "chat", "role": "user", "text": user_text})

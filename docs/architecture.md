@@ -134,7 +134,7 @@ tello-autonomous/
 
 | Service | Purpose | Transport | Where it enters |
 |---|---|---|---|
-| Gemini Live API (`gemini-3.8-live`) | Real-time voice + vision + tool calling | WebSocket (persistent, resumed across connections) | `voice/gemini_live.py` |
+| Gemini Live API (`gemini-live-1`) | Real-time voice + vision + tool calling | WebSocket (persistent, resumed across connections) | `voice/gemini_live.py` |
 | Gemini generateContent (`gemini-3.8-flash`, `gemini-3.5-flash-lite`) | Text agent loop, one-shot vision helpers | HTTPS | `core/agent.py`, `vision/llm_vision.py` |
 | DJI Tello SDK | Drone commands, state packets, video stream | UDP (djitellopy) | `core/toolkit.py` |
 | User microphone / speakers | Voice I/O on the host | PortAudio via `sounddevice` | `voice/audio.py` |
@@ -241,7 +241,7 @@ Key invariants:
 
 | Concern | Live path | Text agent (legacy path) |
 |---|---|---|
-| Model | `gemini-3.8-live` | `gemini-3.8-flash` (thinking `medium`) |
+| Model | `gemini-live-1` | `gemini-3.8-flash` (thinking `low`) |
 | Session | One logical session; compression + resumption across ~10-minute connections | New `generateContent` request per loop step |
 | Vision | Drone video into the session (≤1 FPS, rationed in push-to-talk mode) | `get_frame` JPEG returned inside the function response |
 | Voice | Native audio I/O, Aoede voice, input/output transcription | Text only |

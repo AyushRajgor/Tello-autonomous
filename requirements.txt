@@ -1,16 +1,12 @@
 # Core
-djitellopy
-# 2.23+: Live receive() handles interaction_status (gemini-3.8-live).
-# 3.x is out (3.0 switched the default API version to v1; 3.2 adds the
-# Decisions API). Stay on 2.x until the Live path is migrated and tested.
-google-genai>=2.23.0,<3.0.0
+djitellopy==2.5.0  # Reader cache and UDP response handling depend on this version.
+# Tested with Live, function calling and Decisions on v1beta.
+google-genai>=3.12.0,<4.0.0
 openai
 
 # Audio — sounddevice is the primary driver (cross-platform, numpy-friendly).
-# PyAudio is kept as an optional fallback on older setups.
 sounddevice
 numpy
-PyAudio
 
 # Web Dashboard — let FastAPI own its compatible Starlette dependency.
 fastapi>=0.143,<0.144

@@ -2,6 +2,8 @@
 
 Technical reference for the TelloAI drone agent. Each doc is self-contained and grounded in the actual source.
 
+Start with the [V2 test checklist](v2-checklist.md) and [DJI library audit](dji.md).
+
 ## What this project is
 
 TelloAI is a voice- and text-controllable autonomous drone agent built on a DJI Tello. An LLM is both the planner (deciding what to do) and the perception engine (interpreting the camera feed). There is no local ML, no SLAM, no hardcoded command list. The model calls typed Python functions exposed by `TelloToolkit`, and the toolkit enforces the safety limits in code before anything reaches the drone. A human operator can always stop, land or cut the motors without going through the model.
@@ -10,7 +12,7 @@ Two agent paths coexist in the codebase:
 
 | Path | Model | When used | Notes |
 |---|---|---|---|
-| **Live** | `gemini-3.8-live` | `--voice`, `--voice-text`, `--dashboard` (default) | Persistent session, spoken replies, sees drone video (≤1 FPS) |
+| **Live** | `gemini-live-1` | `--voice`, `--voice-text`, `--dashboard` (default) | Persistent session, spoken replies, sees drone video (≤1 FPS) |
 | **Text agent** (legacy) | `gemini-3.8-flash` | default text mode, `--dashboard --legacy-agent` | One `generateContent` call per loop step; richest traces |
 
 The Live path streams audio and drone video over a persistent WebSocket and handles perception inside the model. The text agent calls the model in a function-calling loop; when it calls `get_frame`, the JPEG goes straight back to the model inside the function response, so it looks at the camera itself.

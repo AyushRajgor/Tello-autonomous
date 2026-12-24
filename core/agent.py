@@ -274,7 +274,9 @@ class TelloAgent:
         stopped_since_sent = arrival_epoch is not None and self.toolkit.stop_epoch != arrival_epoch
         hold_released = release_hold and not stopped_since_sent and self.toolkit.operator_hold
         if release_hold and not stopped_since_sent:
-            self.toolkit.clear_operator_hold()
+            if not self.toolkit.clear_operator_hold(arrival_epoch):
+                stopped_since_sent = True
+                hold_released = False
 
         state_ctx = self.toolkit.safety.get_status_summary()
         if hold_released:

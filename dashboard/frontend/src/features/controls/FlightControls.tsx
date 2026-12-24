@@ -11,7 +11,7 @@ import {
   PlaneTakeoff,
   RotateCcw,
   RotateCw,
-  Sparkles,
+  Rotate3D,
   Zap
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -64,7 +64,6 @@ export function EmergencyControls({
       <button
         type="button"
         onClick={() => onOperator("hover")}
-        aria-label="STOP — hover in place"
         aria-keyshortcuts="Space"
         className={cn(
           "flex h-14 w-full items-center gap-3 rounded-lg bg-destructive px-3 text-start text-white hover:bg-destructive/90",
@@ -74,16 +73,16 @@ export function EmergencyControls({
       >
         <OctagonX className="size-6 shrink-0" aria-hidden="true" />
         <span className="min-w-0 flex-1">
-          <span className="block text-base leading-tight font-semibold">Stop</span>
+          <span className="block text-base leading-tight font-semibold">Stop</span>{" "}
           <span className="block text-[13px] leading-tight text-white">Hover and pause the AI</span>
         </span>
-        <Kbd className="border-white/50 text-white opacity-100">Space</Kbd>
+        {" "}<Kbd className="border-white/50 text-white opacity-100">Space</Kbd>
       </button>
 
       <div className="grid grid-cols-2 gap-2">
-        <Button variant="secondary" onClick={() => onOperator("land")} aria-label="Land now" aria-keyshortcuts="Escape" className="h-10">
+        <Button variant="secondary" onClick={() => onOperator("land")} aria-keyshortcuts="Escape" className="h-10">
           <PlaneLanding aria-hidden="true" />
-          Land
+          Land{" "}
           <Kbd className="ms-auto">Esc</Kbd>
         </Button>
         <EmergencyStop onConfirm={() => onOperator("emergency_stop")} />
@@ -174,7 +173,7 @@ export function QuickSafetyBar({ onOperator }: { onOperator: OperatorSender }) {
         </button>
         <Button variant="secondary" onClick={() => onOperator("land")} aria-label="Quick land" className="h-12 px-5">
           <PlaneLanding aria-hidden="true" />
-          Land
+          Land{" "}
         </Button>
       </div>
     </div>
@@ -209,7 +208,7 @@ const slotPosition: Record<PadControl["slot"], string> = {
 function Pad({ label, controls, onOperator }: { label: string; controls: PadControl[]; onOperator: OperatorSender }) {
   return (
     <div role="group" aria-label={label} className="flex flex-col items-center gap-2">
-      <div className="grid grid-cols-[repeat(3,2.75rem)] grid-rows-[repeat(3,2.75rem)] gap-1">
+      <div className="joystick grid grid-cols-[repeat(3,2.75rem)] grid-rows-[repeat(3,2.75rem)] gap-1">
         {controls.map(({ slot, ariaLabel, icon: Icon, action, args }) => (
           <button
             key={ariaLabel}
@@ -281,11 +280,13 @@ function Segmented<T extends number>({
 export function FlightControls({
   onOperator,
   onCommand,
+  manual = false,
   flying = false,
   battery
 }: {
   onOperator: OperatorSender;
   onCommand: (command: string, keepHold?: boolean) => void;
+  manual?: boolean;
   flying?: boolean;
   battery?: number;
 }) {
@@ -294,8 +295,8 @@ export function FlightControls({
   const flipBlocked = battery !== undefined && battery <= LIMITS.flipMinBatteryPct;
 
   return (
-    <div className="@container flex flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <div className="flight-pad @container flex flex-col gap-3">
+      <div className="step-selectors">
         <Segmented legend="Distance" name="step" unit=" cm" value={step} options={STEP_OPTIONS} onChange={setStep} />
         <Segmented legend="Turn" name="turn" unit="°" value={turn} options={TURN_OPTIONS} onChange={setTurn} />
       </div>
@@ -326,7 +327,7 @@ export function FlightControls({
       </div>
 
       <div className="grid grid-cols-3 gap-2">
-        <Button variant="secondary" onClick={() => onOperator("takeoff")} disabled={flying}>
+        <Button onClick={() => onOperator("takeoff")} disabled={flying}>
           <PlaneTakeoff aria-hidden="true" />
           {flying ? "Flying" : "Take off"}
         </Button>
@@ -335,11 +336,12 @@ export function FlightControls({
           onClick={() => onOperator("flip", { direction: "forward" })}
           title={flipBlocked ? `Flips need more than ${LIMITS.flipMinBatteryPct}% battery` : "Flip forward"}
         >
-          <Sparkles aria-hidden="true" />
+          <Rotate3D aria-hidden="true" />
           Flip
         </Button>
         <Button
           variant="secondary"
+          disabled={manual}
           onClick={() => onCommand("Describe what you see. Do not move.", true)}
           title="Ask the AI to describe the camera view. Any stop stays in place."
         >

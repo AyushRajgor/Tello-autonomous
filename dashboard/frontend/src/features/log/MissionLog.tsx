@@ -7,9 +7,7 @@ import { cn } from "@/lib/utils";
 
 export const SUGGESTIONS = [
   "Take off and hover",
-  "What do you see?",
-  "Turn around slowly and describe the room",
-  "Come back home and land"
+  "What do you see?"
 ];
 
 /**
@@ -19,8 +17,10 @@ export const SUGGESTIONS = [
 export function MissionLog({
   messages,
   tools,
+  manual,
   onSuggest
 }: {
+  manual?: boolean;
   messages: ChatMessage[];
   tools: ToolCall[];
   onSuggest: (text: string) => void;
@@ -46,7 +46,7 @@ export function MissionLog({
       className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
     >
       {entries.length === 0 ? (
-        <EmptyLog onSuggest={onSuggest} />
+        <EmptyLog manual={manual} onSuggest={onSuggest} />
       ) : (
         <ol className="flex flex-col gap-4 p-4">
           {entries.map((entry) => (
@@ -58,27 +58,15 @@ export function MissionLog({
   );
 }
 
-function EmptyLog({ onSuggest }: { onSuggest: (text: string) => void }) {
+function EmptyLog({ onSuggest, manual }: { onSuggest: (text: string) => void; manual?: boolean }) {
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="empty-log">
+      <Terminal aria-hidden="true" />
+      <span>{manual ? "Manual mode. Add a Gemini key for AI." : "Ready for your first command."}</span>
       <div>
-        <p className="text-sm font-medium">No messages yet</p>
-        <p className="mt-1 text-[13px] text-pretty text-muted-foreground">
-          Tell TelloAI what to do in plain words. Its replies and every action it takes show up here.
-        </p>
-      </div>
-      <div className="flex flex-col items-start gap-2">
-        <p className="text-[13px] text-muted-foreground">Try one of these:</p>
-        {SUGGESTIONS.map((suggestion) => (
-          <button
-            key={suggestion}
-            type="button"
-            onClick={() => onSuggest(suggestion)}
-            className="rounded-lg bg-secondary px-3 py-1.5 text-start text-sm transition-[background-color,scale] duration-150 ease-out outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-safe:active:scale-[0.96]"
-          >
-            {suggestion}
-          </button>
-        ))}
+        {(manual ? ["Status", "Battery", "Heading"] : ["Status", ...SUGGESTIONS]).map(suggestion =>
+          <button key={suggestion} onClick={() => onSuggest(suggestion)}>{suggestion}</button>
+        )}
       </div>
     </div>
   );

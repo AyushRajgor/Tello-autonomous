@@ -1,4 +1,4 @@
-import { Battery, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Hand } from "lucide-react";
+import { Timer, Battery, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Hand } from "lucide-react";
 import type * as React from "react";
 
 import type { DashboardMode } from "@/lib/dashboard-state";
@@ -104,14 +104,14 @@ export function TopBar({
   settings: React.ReactNode;
 }) {
   const drone = droneStatus(connection, simulated, linkLost);
-  const agentLabel = mode === "live" ? "Gemini Live" : mode === "legacy" ? "Legacy agent" : "Agent starting…";
+  const agentLabel = mode === "manual" ? "Manual only" : mode === "live" ? "Gemini Live" : mode === "legacy" ? "Legacy agent" : "Agent starting…";
 
   return (
-    <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur-sm xl:static">
-      <div className="flex h-14 items-center gap-4 ps-4 pe-2 sm:gap-6">
-        <h1 className="flex items-center gap-2 text-[15px] font-semibold">
-          <span className="grid size-7 place-items-center rounded-lg bg-primary text-primary-foreground">
-            <svg viewBox="0 0 32 32" className="size-4" aria-hidden="true">
+    <header className="deck-header sticky top-0 z-40 border-b bg-card">
+      <div className="deck-row">
+        <h1 className="brand flex items-center gap-2">
+          <span className="grid size-8 place-items-center rounded-[9px] bg-primary text-primary-foreground">
+            <svg viewBox="0 0 32 32" className="size-6" aria-hidden="true">
               <g fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round">
                 <path d="M11 11l10 10M21 11L11 21" />
                 <circle cx="8.5" cy="8.5" r="3.6" />
@@ -124,15 +124,16 @@ export function TopBar({
           TelloAI
         </h1>
 
+        <span className="deck-title">Flight console</span>
         <ul aria-label="Status" className="flex min-w-0 items-center gap-5 text-sm text-muted-foreground">
           {/* A problem (offline, link lost) stays visible on phones too. */}
-          <StatusItem tone={drone.tone} title={drone.title} className={drone.tone === "bad" ? undefined : "max-md:hidden"}>
+          <StatusItem tone={drone.tone} title={drone.title} className={simulated && connection === "connected" ? "sim-label" : undefined}>
             {drone.label}
           </StatusItem>
-          <StatusItem tone={mode === "unknown" ? "idle" : "ok"} className="max-lg:hidden">
+          <StatusItem tone={mode === "manual" || mode === "unknown" ? "idle" : "ok"} className="max-lg:hidden">
             {agentLabel}
           </StatusItem>
-          <StatusItem tone={flying ? "ok" : "idle"}>{flying ? "Flying" : "Landed"}</StatusItem>
+          <StatusItem className="max-sm:hidden" tone={flying ? "ok" : "idle"}>{flying ? "Flying" : "Landed"}</StatusItem>
           {operatorHold ? (
             <li className="flex items-center gap-1.5 rounded-full bg-warning-subtle px-2.5 py-0.5 text-[13px] font-medium whitespace-nowrap text-warning-text max-sm:hidden">
               <Hand className="size-3.5" aria-hidden="true" />
@@ -143,7 +144,7 @@ export function TopBar({
 
         <div className="ms-auto flex items-center gap-4">
           <span className="text-sm text-muted-foreground tabular-nums max-sm:hidden">
-            Flight time <span className="font-medium text-foreground">{formatFlightClock(flightSeconds)}</span>
+            <Timer className="inline size-4 me-1.5" /><span className="sr-only">Flight time </span><span className="font-medium text-foreground">{formatFlightClock(flightSeconds)}</span>
           </span>
           <BatteryReadout pct={battery} />
           {settings}

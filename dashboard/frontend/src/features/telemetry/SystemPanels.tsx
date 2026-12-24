@@ -4,7 +4,24 @@ import type { DashboardSnapshot } from "@/types";
 
 type Row = [label: string, value: string];
 
-export function SystemPanels({ snapshot, micActive }: { snapshot: DashboardSnapshot; micActive: boolean }) {
+function latencySummary(values: number[]) {
+  if (!values.length) return "No samples";
+  const sorted = [...values].sort((a, b) => a - b);
+  const percentile = (fraction: number) => sorted[Math.ceil(sorted.length * fraction) - 1];
+  return `p50 ${percentile(0.5)} ms · p95 ${percentile(0.95)} ms · n=${values.length}`;
+}
+
+type Latencies = { voice_latency_ms: number[]; first_tool_ms: number[] };
+
+export function SystemPanels({
+  snapshot,
+  micActive,
+  latencies
+}: {
+  latencies: Latencies;
+  snapshot: DashboardSnapshot;
+  micActive: boolean;
+}) {
   const battery = getStateMetric<number | undefined>(snapshot.state, "battery_pct", undefined);
   const distance = getStateMetric<number | undefined>(snapshot.state, "distance_from_home_cm", undefined);
   const altitude = getStateMetric<number | undefined>(snapshot.state, "height_cm", undefined);
@@ -14,18 +31,40 @@ export function SystemPanels({ snapshot, micActive }: { snapshot: DashboardSnaps
 
   const groups: Array<{ title: string; rows: Row[] }> = [
     {
+      title: "Live latency · last 50 samples",
+      rows: [
+        ["First response", latencySummary(latencies.voice_latency_ms)],
+        ["First tool request", latencySummary(latencies.first_tool_ms)]
+      ]
+    },
+    {
       title: "Connection",
       rows: [
-        ["Dashboard", snapshot.connection === "connected" ? "Connected" : snapshot.connection === "connecting" ? "Connecting" : "Offline"],
+        [
+          "Dashboard",
+          snapshot.connection === "connected" ? "Connected" : snapshot.connection === "connecting" ? "Connecting" : "Offline"
+        ],
         ["Drone", snapshot.simulated ? "Simulator (no real drone)" : linkLost ? "Link lost" : "Connected"],
-        ["Video", snapshot.videoStatus.active ? (snapshot.videoStatus.source === "drone" ? "Drone camera" : "Webcam") : "No feed"],
+        [
+          "Video",
+          snapshot.videoStatus.active ? (snapshot.videoStatus.source === "drone" ? "Drone camera" : "Webcam") : "No feed"
+        ],
         ["Telemetry", "Every second"]
       ]
     },
     {
       title: "AI",
       rows: [
-        ["Agent", snapshot.mode === "live" ? "Gemini Live" : snapshot.mode === "legacy" ? "Legacy agent" : "Starting"],
+        [
+          "Agent",
+          snapshot.mode === "manual"
+            ? "Manual only"
+            : snapshot.mode === "live"
+              ? "Gemini Live"
+              : snapshot.mode === "legacy"
+                ? "Legacy agent"
+                : "Starting"
+        ],
         ["Recent actions", String(snapshot.tools.length)],
         ["Stored traces", String(snapshot.traces.length)]
       ]
@@ -43,7 +82,7 @@ export function SystemPanels({ snapshot, micActive }: { snapshot: DashboardSnaps
       rows: [
         ["Flight", isFlying ? "Flying" : "Landed"],
         ["Drone link", linkLost ? "Lost" : "OK"],
-        ["AI control", operatorHold ? "Paused by you" : "Allowed"],
+        ["AI control", snapshot.mode === "manual" ? "Unavailable" : operatorHold ? "Paused by you" : "Allowed"],
         ["Battery", battery === undefined ? "—" : `${Math.round(battery)}%`],
         ["Distance from home", `${formatCentimeters(distance)} of ${LIMITS.geofenceRadiusCm} cm`],
         ["Altitude", `${formatCentimeters(altitude)} of ${LIMITS.maxAltitudeCm} cm`]
@@ -52,7 +91,7 @@ export function SystemPanels({ snapshot, micActive }: { snapshot: DashboardSnaps
   ];
 
   return (
-    <div className="flex flex-col gap-6 p-4">
+    <div className="grid grid-cols-1 gap-6 p-4 xl:grid-cols-2">
       {groups.map((group) => (
         <section key={group.title} aria-label={group.title}>
           <h3 className="text-[13px] font-semibold">{group.title}</h3>

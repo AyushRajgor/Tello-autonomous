@@ -58,17 +58,10 @@
   --success-subtle: oklch(0.965 0.03 152);
 
   /* Elevation: a ring plus lift in light mode (better-ui surfaces recipe). */
-  --shadow-border:
-    0px 0px 0px 1px oklch(0 0 0 / 0.06),
-    0px 1px 2px -1px oklch(0 0 0 / 0.06),
-    0px 2px 4px 0px oklch(0 0 0 / 0.04);
+  --shadow-border: 0px 0px 0px 1px oklch(0 0 0 / 0.06), 0px 1px 2px -1px oklch(0 0 0 / 0.06), 0px 2px 4px 0px oklch(0 0 0 / 0.04);
   --shadow-border-hover:
-    0px 0px 0px 1px oklch(0 0 0 / 0.08),
-    0px 1px 2px -1px oklch(0 0 0 / 0.08),
-    0px 2px 4px 0px oklch(0 0 0 / 0.06);
-  --shadow-overlay:
-    0px 0px 0px 1px oklch(0 0 0 / 0.06),
-    0px 8px 24px -4px oklch(0 0 0 / 0.12);
+    0px 0px 0px 1px oklch(0 0 0 / 0.08), 0px 1px 2px -1px oklch(0 0 0 / 0.08), 0px 2px 4px 0px oklch(0 0 0 / 0.06);
+  --shadow-overlay: 0px 0px 0px 1px oklch(0 0 0 / 0.06), 0px 8px 24px -4px oklch(0 0 0 / 0.12);
   --image-outline: oklch(0 0 0 / 0.1);
 
   /* Media: the camera area stays dark in both themes. */
@@ -121,9 +114,7 @@
   /* Depth shadows vanish on dark backgrounds: keep one white ring. */
   --shadow-border: 0 0 0 1px oklch(1 0 0 / 0.08);
   --shadow-border-hover: 0 0 0 1px oklch(1 0 0 / 0.13);
-  --shadow-overlay:
-    0 0 0 1px oklch(1 0 0 / 0.1),
-    0px 8px 24px -4px oklch(0 0 0 / 0.5);
+  --shadow-overlay: 0 0 0 1px oklch(1 0 0 / 0.1), 0px 8px 24px -4px oklch(0 0 0 / 0.5);
   --image-outline: oklch(1 0 0 / 0.1);
 }
 
@@ -172,7 +163,7 @@
   --shadow-border-hover: var(--shadow-border-hover);
   --shadow-overlay: var(--shadow-overlay);
 
-  --font-sans: "Geist", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
@@ -253,4 +244,621 @@
 .theme-switching,
 .theme-switching * {
   transition: none !important;
+}
+
+/* Flight console */
+:root:not(.dark) {
+  --background: #f3f6fa;
+  --foreground: #18253c;
+  --card-foreground: var(--foreground);
+  --muted-foreground: #54657b;
+  --primary: #185ee4;
+  --primary-text: #1653ca;
+  --primary-subtle: #edf4ff;
+  --secondary: #edf2f8;
+  --secondary-foreground: #243853;
+  --muted: #f1f4f9;
+  --destructive: #d02d3c;
+  --border: #dce3ed;
+  --input: #b1bece;
+  --success-text: #137553;
+}
+.flight-console {
+  --gutter: clamp(14px, 1.4vw, 24px);
+  --space: 16px;
+}
+.deck-row,
+.workspace {
+  max-width: 1750px;
+  margin: auto;
+  padding-inline: var(--gutter);
+}
+.deck-row {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+.brand {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.055em;
+}
+.deck-title {
+  border-left: 1px solid var(--border);
+  padding-left: 22px;
+  font-weight: 550;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.deck-row ul {
+  gap: 18px;
+  font-size: 13px;
+}
+.sim-label {
+  color: var(--primary-text);
+  background: var(--primary-subtle);
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-weight: 550;
+}
+.sim-label span {
+  background: currentColor;
+}
+.workspace {
+  display: grid;
+  gap: var(--space);
+  grid-template-columns: minmax(0, 1fr) clamp(368px, 28vw, 426px);
+  padding-block: var(--space);
+  grid-template-rows: auto minmax(245px, 1fr);
+  min-height: calc(100dvh - 65px);
+}
+.deck-view,
+.flight-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  min-width: 0;
+}
+.flight-sidebar {
+  grid-area: 1/2/3;
+  align-self: start;
+  position: sticky;
+  top: 80px;
+}
+.workspace .surface {
+  border-radius: 14px;
+  border-color: var(--border);
+  box-shadow: 0 2px 3px #19315505;
+}
+.instrument {
+  overflow: hidden;
+  flex: auto;
+  display: flex;
+  flex-direction: column;
+}
+.flight-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: 1;
+  min-height: clamp(326px, calc(100dvh - 490px), 660px);
+  background: var(--media-bg);
+}
+.flight-stage[data-view="sim"] {
+  background: radial-gradient(ellipse, #e9f0fa 35%, #edf4ff 80%);
+  color: #203454;
+}
+.airframe,
+.map-view,
+.blueprint {
+  position: absolute;
+  inset: 0;
+}
+.airframe img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -53%);
+  height: auto;
+  width: auto;
+  max-height: 89%;
+  max-width: 92%;
+  mask-image:
+    linear-gradient(90deg, transparent, black 3%, black 97%, transparent),
+    linear-gradient(transparent, black 9%, black 91%, transparent);
+  mask-composite: intersect;
+}
+.blueprint {
+  background-image: radial-gradient(#29599935 0.8px, transparent 1px);
+  background-size: 18px 18px;
+  mask-image: radial-gradient(ellipse closest-side, transparent 60%, black);
+}
+.view-switch,
+.stage-meta,
+.model-caption {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 550;
+  gap: 4px;
+}
+.view-switch {
+  left: 16px;
+  top: 16px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  box-shadow: var(--shadow-border);
+}
+.view-switch button,
+.stage-meta button,
+.stage-meta span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 7px;
+}
+.view-switch svg,
+.stage-meta svg {
+  width: 16px;
+  height: 16px;
+}
+.view-switch button[aria-pressed="true"] {
+  background: var(--primary-subtle);
+  color: var(--primary-text);
+}
+.view-switch button:hover,
+.stage-meta button:hover,
+.empty-log button:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.stage-meta {
+  right: 16px;
+  top: 16px;
+  color: var(--foreground);
+}
+.stage-meta > * {
+  background: var(--card);
+  box-shadow: var(--shadow-border);
+}
+.model-caption {
+  bottom: 18px;
+  left: 21px;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: 12px;
+  line-height: 1.2;
+  color: #4d637e;
+}
+.model-caption strong {
+  font-size: 19px;
+  letter-spacing: -0.04em;
+  color: #192e4a;
+}
+.map-view {
+  display: grid;
+  place-items: center;
+  background:
+    linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px), var(--muted);
+  background-size: 36px 36px;
+}
+.map-view svg {
+  background: none;
+  max-width: 100%;
+  height: 78%;
+}
+.map-view span {
+  position: absolute;
+  bottom: 8px;
+  font-size: 12px;
+  background: var(--card);
+  padding: 3px 8px;
+  border-radius: 5px;
+}
+.compass-scale {
+  position: absolute;
+  left: 27%;
+  right: 27%;
+  bottom: 10px;
+  height: 32px;
+  mask-image: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent);
+}
+.compass-scale span {
+  position: absolute;
+  top: 4px;
+  border-left: 1px solid #8ba1bc;
+  height: 6px;
+}
+.compass-scale span:has(b) {
+  height: 10px;
+  border-color: #425b7b;
+}
+.compass-scale b {
+  position: absolute;
+  top: 11px;
+  transform: translateX(-50%);
+  font: 11px var(--font-mono);
+}
+.compass-scale:after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  border-top: 8px solid #165ee4;
+  border-inline: 5px solid transparent;
+}
+.instruments dl {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+}
+.instruments dl > div {
+  padding-inline: clamp(12px, 1.3vw, 23px);
+}
+.instruments dl > div + div {
+  border-left: 1px solid var(--border);
+}
+.instruments dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 480;
+  white-space: nowrap;
+}
+.instruments dt svg,
+.flight-sidebar header h2 svg {
+  width: 16px;
+  height: 16px;
+  color: var(--primary-text);
+}
+.instruments dd > span:first-child {
+  font-size: 21px;
+  letter-spacing: -0.035em;
+  margin-top: 4px;
+}
+.flight-sidebar .surface {
+  padding: 16px 18px;
+  gap: 14px;
+}
+.flight-sidebar header h2,
+.flight-sidebar header h2 button {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.flight-sidebar header h2 svg {
+  width: 19px;
+  height: 19px;
+}
+.flight-sidebar section:first-child {
+  position: sticky;
+  top: 76px;
+  z-index: 3;
+}
+.step-selectors {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.step-selectors fieldset {
+  display: block;
+  flex: auto;
+}
+.step-selectors fieldset > span {
+  display: block;
+  margin: 0 0 4px 2px;
+  font-size: 12px;
+}
+.step-selectors label {
+  flex: 1;
+  text-align: center;
+  white-space: nowrap;
+}
+.step-selectors label span {
+  font-size: 12px;
+  padding-inline: 5px;
+}
+.step-selectors input:checked + span {
+  color: var(--primary-text);
+  font-weight: 600;
+}
+.joystick {
+  position: relative;
+  background: var(--muted);
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  padding: 5px;
+  gap: 0;
+  box-shadow: inset 0 2px 6px #12203b08;
+}
+.joystick button {
+  border-radius: 50%;
+  color: var(--foreground);
+  background: var(--card);
+  box-shadow: var(--shadow-border);
+  transition: background 0.12s;
+}
+.joystick button:hover {
+  color: var(--primary-text);
+  background: var(--primary-subtle);
+}
+.joystick:before {
+  content: "";
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  inset: 0;
+  margin: auto;
+  background: var(--secondary);
+  border: 6px solid var(--card);
+  box-shadow: var(--shadow-border);
+}
+.flight-pad > div:last-child button {
+  height: 40px;
+}
+.flight-sidebar section:last-child li {
+  font-size: 13px;
+}
+.log-tabs {
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.log-tabs [role="tablist"] {
+  gap: 14px;
+}
+.log-tabs [role="tab"][aria-selected="true"] {
+  color: var(--primary-text);
+}
+.log-tabs [role="tab"]:after {
+  background: currentColor;
+  bottom: -9px;
+}
+.conversation {
+  height: 100%;
+  min-height: 0;
+}
+.conversation [role="tabpanel"] {
+  height: 0;
+  flex: 1;
+}
+.empty-log {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 100%;
+  padding: 10px 18px;
+  font-size: 13px;
+  flex-wrap: wrap;
+  color: var(--muted-foreground);
+}
+.empty-log > svg {
+  width: 18px;
+}
+.empty-log > div {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.empty-log button {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--foreground);
+  font-weight: 500;
+}
+.conversation form input {
+  background: var(--muted);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+@media (min-width: 1024px) {
+  .workspace {
+    height: max(720px, 100dvh - 65px);
+    grid-template-rows: minmax(0, 1fr) clamp(210px, 28vh, 360px);
+  }
+  .flight-sidebar {
+    position: relative;
+    top: 0;
+    align-self: stretch;
+    overflow: auto;
+    scrollbar-width: thin;
+    scroll-padding-top: 182px;
+  }
+  .flight-sidebar section:first-child {
+    top: 0;
+  }
+  .flight-sidebar section {
+    flex-shrink: 0;
+  }
+  .flight-stage {
+    min-height: 0;
+  }
+}
+@media (min-width: 1024px) and (max-height: 880px) {
+  .deck-row {
+    height: 54px;
+  }
+  .flight-console {
+    --space: 12px;
+  }
+  .workspace {
+    height: max(650px, 100dvh - 55px);
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr) 202px;
+  }
+  .flight-sidebar .surface {
+    padding: 12px 15px;
+    gap: 9px;
+  }
+  .flight-sidebar section:last-child ul {
+    gap: 3px;
+  }
+  .flight-sidebar section:last-child header + div > div {
+    gap: 4px;
+  }
+  .step-selectors fieldset > span {
+    display: none;
+  }
+  .instruments dl {
+    padding: 12px 0;
+  }
+  .flight-pad {
+    gap: 8px;
+  }
+  .flight-sidebar section:first-child button[aria-keyshortcuts="Space"] {
+    height: 46px;
+  }
+  .flight-sidebar section:first-child button[aria-keyshortcuts="Space"] span span {
+    display: inline;
+    margin-right: 10px;
+  }
+}
+@media (max-width: 1180px) {
+  .instruments dl {
+    grid-template-columns: repeat(3, 1fr);
+    row-gap: 16px;
+  }
+  .instruments dl > div:nth-child(4) {
+    border: none;
+  }
+  .deck-title {
+    display: none;
+  }
+}
+@media (max-width: 1023px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    padding-bottom: 100px;
+  }
+  .flight-sidebar {
+    grid-area: auto;
+    position: static;
+  }
+  .conversation {
+    height: 225px;
+  }
+  .airframe img {
+    max-height: 78%;
+    transform: translate(-50%, -47%);
+  }
+  .flight-stage {
+    min-height: clamp(270px, 50vw, 450px);
+  }
+  .flight-sidebar section:first-child {
+    position: relative;
+    top: 0;
+  }
+}
+@media (max-width: 700px) {
+  .deck-row {
+    height: 56px;
+    gap: 10px;
+  }
+  .deck-row ul,
+  .deck-row > div {
+    gap: 8px;
+  }
+  .brand {
+    font-size: 18px;
+  }
+  .sim-label {
+    padding: 4px 7px;
+  }
+  .workspace {
+    --space: 12px;
+  }
+  .view-switch {
+    left: 10px;
+    top: 10px;
+  }
+  .view-switch button,
+  .stage-meta span,
+  .stage-meta button {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+  .stage-meta {
+    right: 8px;
+    top: auto;
+    bottom: 8px;
+    flex-wrap: wrap;
+    max-width: 60%;
+    justify-content: flex-end;
+  }
+  .compass-scale {
+    display: none;
+  }
+  .model-caption {
+    bottom: 10px;
+    left: 14px;
+    font-size: 11px;
+  }
+  .model-caption strong {
+    font-size: 16px;
+  }
+  .instruments dl {
+    padding: 14px 0;
+  }
+  .instruments dt {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .instruments dd > span:first-child {
+    font-size: 18px;
+  }
+  .instruments dt svg {
+    width: 14px;
+  }
+  .flight-sidebar .surface {
+    padding: 14px;
+  }
+  .conversation {
+    height: 215px;
+  }
+  .flight-pad > div:last-child button {
+    font-size: 12px;
+    gap: 4px;
+    padding: 4px;
+  }
+  .flight-sidebar [aria-label^="Emergency stop"] {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .step-selectors label span {
+    padding-inline: 3px;
+  }
+  .log-tabs {
+    padding-inline: 6px;
+  }
+  .log-tabs [role="tablist"] {
+    gap: 0;
+    width: 100%;
+  }
+  .log-tabs [role="tab"] {
+    font-size: 12px;
+    padding: 4px;
+  }
+  .empty-log {
+    display: block;
+    padding: 14px;
+  }
+  .empty-log > svg {
+    display: none;
+  }
+  .empty-log > div {
+    margin-top: 12px;
+  }
 }

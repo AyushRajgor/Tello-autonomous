@@ -16,5 +16,5 @@ def make_client() -> Optional[genai.Client]:
         return None
     return genai.Client(
         api_key=GEMINI_API_KEY,
-        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(**GEMINI_HTTP_RETRY)),
+        http_options=types.HttpOptions(api_version="v1beta", retry_options=types.HttpRetryOptions(**GEMINI_HTTP_RETRY)),
     )

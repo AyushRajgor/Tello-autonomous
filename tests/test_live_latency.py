@@ -297,3 +297,56 @@ def test_begin_user_turn_discards_stale_latency_timer():
     metrics = asyncio.run(scenario())
 
     assert metrics == []
+
+
+def test_stop_during_reconnect_or_mic_start_wins():
+    async def scenario():
+        toolkit = TelloToolkit(simulate=True)
+        agent = LiveAgent(toolkit, push_to_talk=True)
+        session = _RecordingSession(agent)
+        agent._session = session
+
+        async def stop_before_ready():
+            toolkit.operator_command("hover")
+            return session
+
+        agent._wait_for_session = stop_before_ready
+        await agent.send_text("take off")
+        assert toolkit.operator_hold
+        assert "client_content" not in session.sent
+        toolkit.clear_operator_hold()
+        agent.on_interrupt(stop_before_ready)
+        await agent.begin_user_turn()
+        assert toolkit.operator_hold
+        assert "activity_start" not in session.sent
+        await agent.stop()
+
+    asyncio.run(scenario())
+
+
+def test_first_tool_reported_once_separately_from_audio():
+    async def scenario():
+        agent = LiveAgent(TelloToolkit(simulate=True), push_to_talk=True)
+        metrics = []
+        agent.on_metric(lambda name, value: metrics.append((name, value)))
+        agent._schedule_tool_calls = lambda calls, session: None
+        event = SimpleNamespace(tool_call=SimpleNamespace(function_calls=[object()]))
+        for _ in range(2):
+            agent.mark_user_turn_end()
+            await agent._handle_response(event)
+            await agent._handle_response(event)
+            await asyncio.sleep(0)
+            await agent._handle_response(_live_response(audio=b"reply", turn_complete=True))
+        await agent.stop()
+        assert [name for name, _ in metrics] == ["first_tool_ms", "voice_latency_ms"] * 2
+    asyncio.run(scenario())
+
+
+def test_best_effort_frame_never_waits_on_existing_capture():
+    async def scenario():
+        agent = LiveAgent(TelloToolkit(simulate=True), push_to_talk=True)
+        agent._session = _RecordingSession(agent)
+        async with agent._frame_lock:
+            assert not await asyncio.wait_for(agent._push_frame(wait=False), 0.25)
+        await agent.stop()
+    asyncio.run(scenario())
